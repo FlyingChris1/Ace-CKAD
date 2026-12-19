@@ -1,0 +1,23 @@
+{
+  "title": "CKAD: Fix RBAC permission errors for Deployment ServiceAccounts",
+  "description": "Configure ServiceAccounts, Roles, and RoleBindings so Deployments can list other Deployments in their namespace. Fix real RBAC Forbidden errors.",
+  "details": {
+    "steps": [
+      {
+        "title": "Configure RBAC for monkey-d-luffy and crew-monitor",
+        "text": "step1.md",
+        "verify": "verify.sh"
+      }
+    ],
+    "intro": {
+      "text": "intro.md",
+      "courseData": "setup.sh"
+    },
+    "finish": {
+      "text": "finish.md"
+    }
+  },
+  "backend": {
+    "imageid": "kubernetes-kubeadm-2nodes"
+  }
+}

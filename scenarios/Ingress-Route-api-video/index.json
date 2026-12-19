@@ -1,0 +1,23 @@
+{
+  "title": "CKAD: Configure DNS and Traefik Ingress for Path-Based Traffic Routing",
+  "description": "Create a single Ingress that routes to api-service and /video to video-service.",
+  "details": {
+    "steps": [
+      {
+        "title": "Configure path-based routing with one Ingress",
+        "text": "step1.md",
+        "verify": "verify.sh"
+      }
+    ],
+    "intro": {
+      "text": "intro.md",
+      "courseData": "setup.sh"
+    },
+    "finish": {
+      "text": "finish.md"
+    }
+  },
+  "backend": {
+    "imageid": "kubernetes-kubeadm-2nodes"
+  }
+}

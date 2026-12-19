@@ -1,0 +1,11 @@
+[
+  { "category": "Deployments & Rollouts", "items": ["Blue-Green", "Canary-rollout", "Update-Deployment", "rollout-pause-resume", "max-min-rollback", "API-Deprecation-Plugin", "fix-deprecated-deployment", "helm-operations"] },
+  { "category": "Pods, Jobs & CronJobs", "items": ["Run-Expose-Pod", "pod-migration", "init-container-one-piece", "readiness-liveness", "CronJob-Challenge", "cron-fin-backup", "cron-postgrep", "cronjob-data_Pipeline", "delta-ray-cj"] },
+  { "category": "Container-Images", "items": ["docker-build-image", "buildx-docker", "podman-build", "podman-oci-format"] },
+  { "category": "ConfigMaps & Secrets", "items": ["ConfigMap-as-Environment", "ConfigMap-as-Files", "ConfigMap-Secret", "ConfigMaps-Secret", "Mount-ConfigMap", "Mount-TLS-Secret", "Secrets-Management", "cm-logs-verification"] },
+  { "category": "Ressourcen & Quotas", "items": ["LimitRange-Enforcement", "ResourceQuota-Pod-Resources", "fix-deployment-with-quota", "resource-limit-deployment", "qos-scenario"] },
+  { "category": "SecurityContext", "items": ["security-context", "joker-security-context", "twin-pod-security"] },
+  { "category": "RBAC & ServiceAccounts", "items": ["Namespaced-Pod-Viewer", "Cluster-wide-Node-Reader", "Cluster-wide-Read-pvc", "Cross-namespace-Binding", "RBAC-Fix", "RBAC-Manage-CronJobs", "RBAC-Secret", "fix-rbac-pod", "fix-service-account", "monkey.d.luffy-rbac"] },
+  { "category": "Services & Ingress", "items": ["Scale-Web-Application-Service", "ExternalName-with-App-Integration", "Ingress-Path-Rewrite", "Ingress-Route-api-video", "Ingress-with-Default-Backend", "configure-ingress-node-app-terminal", "fix-Ingress-paths", "ingress-routing-ex-svc", "tls-ingress"] },
+  { "category": "NetworkPolicies", "items": ["NetworkPolicy-Allow-backend", "NetworkPolicy-Ingress", "NetworkPolicy-DNS", "NetworkPolicy-Network", "NetworkPolicy-Cross-Namespace", "network-port", "bidirectionally-netpol", "complex-pod-communication", "fix-pod-communication"] }
+]
