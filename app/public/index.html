@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ace-CKAD</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/app.webmanifest">
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <button id="home" class="brand" title="Zur Aufgabenauswahl">Ace-CKAD</button>
+    <select id="picker" aria-label="Aufgabe wählen"></select>
+    <span id="status" role="status"></span>
+    <span class="spacer"></span>
+    <div id="actions" hidden>
+      <button id="restart" title="Aufgabe in die Ausgangslage zurücksetzen">Restart</button>
+      <button id="check" class="primary" title="Lösung prüfen">Check</button>
+    </div>
+  </header>
+
+  <main id="overview">
+    <div class="overview-inner">
+      <div class="overview-head">
+        <h1>Welche Aufgabe willst du lösen?</h1>
+        <input id="search" type="search" placeholder="Aufgaben durchsuchen" aria-label="Aufgaben durchsuchen">
+      </div>
+      <p id="progress"></p>
+      <div id="list"></div>
+    </div>
+  </main>
+
+  <main id="lab" hidden>
+    <section id="task" aria-label="Aufgabe">
+      <div id="result" role="alert" hidden></div>
+      <article id="text"></article>
+    </section>
+    <div id="divider" role="separator" aria-orientation="vertical" aria-label="Breite anpassen" tabindex="0"></div>
+    <section id="side" aria-label="Terminal">
+      <div id="tabs">
+        <div id="tablist" role="tablist"></div>
+        <button id="newtab" title="Neues Terminal">+</button>
+        <span class="spacer"></span>
+        <form id="find" hidden>
+          <input id="findtext" placeholder="Im Terminal suchen" aria-label="Im Terminal suchen">
+          <button type="button" id="findprev" title="Vorheriger Treffer">↑</button>
+          <button type="submit" title="Nächster Treffer">↓</button>
+        </form>
+        <button id="zoomout" title="Schrift kleiner">A−</button>
+        <button id="zoomin" title="Schrift größer">A+</button>
+        <button id="full" title="Vollbild: hier erreichen auch Strg+W, Strg+T und Strg+N das Terminal">Vollbild</button>
+      </div>
+      <div id="terms"></div>
+      <div id="prepare" hidden>
+        <h2 id="preparetitle"></h2>
+        <pre id="log"></pre>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="confirm">
+    <p id="confirmtext"></p>
+    <form method="dialog"><button value="no">Abbrechen</button><button value="yes" class="primary" id="confirmyes"></button></form>
+  </dialog>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>

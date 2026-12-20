@@ -1,0 +1,23 @@
+{
+  "title": "CKAD: Update image/replicas on a paused Deployment, then resume",
+  "description": "Start from a paused Deployment (api-server). Learner updates image and replicas while paused, then resumes the rollout.",
+  "details": {
+    "steps": [
+      {
+        "title": "Set image & replicas on a paused deployment, then resume",
+        "text": "step1.md",
+        "verify": "verify.sh"
+      }
+    ],
+    "intro": {
+      "text": "intro.md",
+      "courseData": "setup.sh"
+    },
+    "finish": {
+      "text": "finish.md"
+    }
+  },
+  "backend": {
+    "imageid": "kubernetes-kubeadm-2nodes"
+  }
+}

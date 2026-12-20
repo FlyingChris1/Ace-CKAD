@@ -1,0 +1,60 @@
+name: ace-ckad
+
+x-node: &node
+  image: ace-ckad-node:local
+  privileged: true        # nötig: Kubernetes, Docker und Podman laufen im Container
+  restart: unless-stopped
+  stop_grace_period: 20s
+  tmpfs: [/run]
+
+services:
+  controlplane:
+    <<: *node
+    build: .
+    hostname: controlplane
+    environment: { ROLE: server }
+    ports:
+      # Nur auf localhost: wer die Seite erreicht, hat eine Root-Shell im Lab.
+      - "127.0.0.1:${ACE_PORT:-8088}:8088"
+    networks:
+      lab: { ipv4_address: 172.30.1.2 }   # dieselben IPs wie bei Killercoda
+    volumes:
+      - shared:/shared
+      - data:/data
+      - cp-k3s:/var/lib/rancher
+      - cp-kubelet:/var/lib/kubelet
+      - cp-docker:/var/lib/docker
+      - cp-containers:/var/lib/containers
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8088/api/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 100
+
+  node01:
+    <<: *node
+    hostname: node01
+    environment: { ROLE: agent }
+    depends_on: { controlplane: { condition: service_started } }
+    networks:
+      lab: { ipv4_address: 172.30.2.2 }
+    volumes:
+      - shared:/shared
+      - n1-k3s:/var/lib/rancher
+      - n1-kubelet:/var/lib/kubelet
+      - n1-containers:/var/lib/containers
+
+networks:
+  lab:
+    ipam: { config: [{ subnet: 172.30.0.0/16 }] }
+
+volumes:
+  shared:
+  data:
+  cp-k3s:
+  cp-kubelet:
+  cp-docker:
+  cp-containers:
+  n1-k3s:
+  n1-kubelet:
+  n1-containers:
