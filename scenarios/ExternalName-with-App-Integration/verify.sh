@@ -1,23 +1,13 @@
 #!/bin/bash
+NS="store"
+SVC="backend-service"
 
-# Check if service exists
-if ! kubectl get svc backend-service -n store &>/dev/null; then
-    echo "Service 'backend-service' not found in 'store' namespace"
-    exit 1
-fi
+pass(){ echo "✅ $1"; }
+fail(){ echo "❌ $1"; exit 1; }
 
-# Check service type
-SERVICE_TYPE=$(kubectl get svc backend-service -n store -o jsonpath='{.spec.type}')
-if [ "$SERVICE_TYPE" != "ExternalName" ]; then
-    echo "Service type is '$SERVICE_TYPE', expected 'ExternalName'"
-    exit 1
-fi
-
-# Check external name
-EXTERNAL_NAME=$(kubectl get svc backend-service -n store -o jsonpath='{.spec.externalName}')
-if [ "$EXTERNAL_NAME" != "backend.prod.internal" ]; then
-    echo "External name is '$EXTERNAL_NAME', expected 'backend.prod.internal'"
-    exit 1
-fi
-
-echo "Verification successful! ExternalName service is correctly configured."
+kubectl get svc "$SVC" -n "$NS" >/dev/null 2>&1 || fail "Service '$SVC' not found in '$NS' namespace"
+TYPE=$(kubectl get svc "$SVC" -n "$NS" -o jsonpath='{.spec.type}')
+[ "$TYPE" = "ExternalName" ] || fail "Service type is '$TYPE', expected 'ExternalName'"
+NAME=$(kubectl get svc "$SVC" -n "$NS" -o jsonpath='{.spec.externalName}')
+[ "${NAME%.}" = "backend.prod.internal" ] || fail "External name is '$NAME', expected 'backend.prod.internal'"
+pass "Service '$SVC' is an ExternalName service for backend.prod.internal"

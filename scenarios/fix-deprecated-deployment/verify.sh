@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 DEPLOYMENT="legacy-app"
 NAMESPACE="migration"
@@ -31,7 +32,7 @@ kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" >/dev/null 2>&1 || fail "De
 pass "Deployment '$DEPLOYMENT' exists in namespace '$NAMESPACE'"
 
 # Check if YAML file has been updated with correct API version
-YAML_API_VERSION=$(grep -E "^apiVersion:" "$YAML_FILE" | awk '{print $2}' | tr -d ' \t\n\r')
+YAML_API_VERSION=$(ace manifest "$YAML_FILE" Deployment "$DEPLOYMENT" | jq -r .apiVersion || true)
 if [ "$YAML_API_VERSION" = "$EXPECTED_API_VERSION" ]; then
     pass "YAML file uses correct API version: $EXPECTED_API_VERSION"
 else
@@ -51,6 +52,7 @@ else
 fi
 
 # Check if deployment is healthy and running
+kubectl rollout status deployment/"$DEPLOYMENT" -n "$NAMESPACE" --timeout=60s >/dev/null 2>&1 || true
 READY_REPLICAS=$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.status.readyReplicas}')
 DESIRED_REPLICAS=$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" -o jsonpath='{.spec.replicas}')
 

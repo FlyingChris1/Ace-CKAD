@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="api"
 CM1="frontend-config"
@@ -37,7 +38,7 @@ has_key=$(kubectl -n "$NS" get secret "$SECRET" -o json | jq -r '.data["API_KEY"
 # 3) Pod exists, image correct, and Ready
 kubectl -n "$NS" get pod "$POD" >/dev/null 2>&1 || fail "Pod '$POD' not found in '$NS'."
 pimg=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.spec.containers[0].image}')
-[[ "$pimg" == "$IMG" ]] || fail "Pod image must be '$IMG' (found '$pimg')."
+ace image "$pimg" "$IMG" || fail "Pod image must be '$IMG' (found '$pimg')."
 kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=120s >/dev/null 2>&1 || fail "Pod '$POD' did not become Ready."
 
 # 4) Spec injects env via envFrom for both CMs and Secret

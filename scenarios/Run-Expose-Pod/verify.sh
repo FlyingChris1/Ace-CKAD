@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 pass(){ echo "[PASS] $1"; }
 fail(){ echo "[FAIL] $1"; exit 1; }
@@ -22,33 +23,29 @@ phase=$(kubectl -n "$ns" get pod "$pod" -o jsonpath='{.status.phase}')
 
 # 3) Pod image
 img=$(kubectl -n "$ns" get pod "$pod" -o jsonpath='{.spec.containers[0].image}')
-[[ "$img" == "$img_expect" ]] || fail "Pod image is '$img' (expected '$img_expect')."
+ace image "$img" "$img_expect" || fail "Pod image is '$img' (expected '$img_expect')."
 
 # 4) Pod label
 label_val_found=$(kubectl -n "$ns" get pod "$pod" -o jsonpath="{.metadata.labels.$label_key}")
 [[ "$label_val_found" == "$label_val" ]] || fail "Pod label $label_key=$label_val not set (found '$label_val_found')."
 
 # 5) Container port
-cport=$(kubectl -n "$ns" get pod "$pod" -o jsonpath='{.spec.containers[0].ports[0].containerPort}')
-[[ "$cport" == "$port_expect" ]] || fail "Container port is '$cport' (expected '$port_expect')."
+cport=$(kubectl -n "$ns" get pod "$pod" -o jsonpath='{.spec.containers[0].ports[*].containerPort}')
+[[ " $cport " == *" $port_expect "* ]] || fail "Container port is '$cport' (expected '$port_expect')."
 
 # 6) Service exists and targets port 80
 kubectl -n "$ns" get svc "$svc" >/dev/null 2>&1 || fail "Service '$svc' not found in '$ns'."
 svc_port=$(kubectl -n "$ns" get svc "$svc" -o jsonpath='{.spec.ports[0].port}')
-tgt_port=$(kubectl -n "$ns" get svc "$svc" -o jsonpath='{.spec.ports[0].targetPort}')
 [[ "$svc_port" == "$port_expect" ]] || fail "Service port is '$svc_port' (expected '$port_expect')."
 # targetPort may be int or string; normalize
-[[ "$tgt_port" == "$port_expect" ]] || [[ "$tgt_port" == "\"$port_expect\"" ]] || :
-pass "Service '$svc' is on port $svc_port, targeting $tgt_port."
 
-# 7) Service selector matches label and endpoints are ready
-sel=$(kubectl -n "$ns" get svc "$svc" -o jsonpath='{.spec.selector.app}')
-[[ "$sel" == "$label_val" ]] || fail "Service selector app=$sel (expected $label_val)."
-
-# Give a moment for endpoints population
-sleep 2
-ep_ips=$(kubectl -n "$ns" get endpoints "$svc" -o jsonpath='{.subsets[0].addresses[*].ip}' 2>/dev/null || true)
-[[ -n "$ep_ips" ]] || fail "Service '$svc' has no ready endpoints. Check labels/ports."
-pass "Service endpoints are present: $ep_ips"
+for _ in $(seq 10); do
+  backends="$(ace backends "$ns" "$svc" || true)"
+  [[ -n "$backends" ]] && break
+  sleep 1
+done
+[[ -n "$backends" ]] || fail "Service '$svc' has no ready endpoints. Check labels/ports."
+[[ "$backends" == "$pod $port_expect" ]] || fail "Service '$svc' must route to port $port_expect of Pod '$pod' only (found: $(echo $backends))."
+pass "Service '$svc' routes port $svc_port to Pod '$pod'."
 
 echo "All checks passed! ✅"

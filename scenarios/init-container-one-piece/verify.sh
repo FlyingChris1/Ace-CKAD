@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="one-piece"
 CM="strawhat-cm"
@@ -39,22 +40,22 @@ CONTAINER_NAME="$(echo "$DEP_JSON" | jq -r '.spec.template.spec.containers[0].na
 [[ "$CONTAINER_NAME" == "strawhat-nginx" ]] || fail "Expected container name 'strawhat-nginx' but found '$CONTAINER_NAME'."
 
 IMG="$(echo "$DEP_JSON" | jq -r '.spec.template.spec.containers[0].image')"
-[[ "$IMG" == "$EXPECT_IMAGE" ]] || fail "Expected image '$EXPECT_IMAGE' but found '$IMG'."
+ace image "$IMG" "$EXPECT_IMAGE" || fail "Expected image '$EXPECT_IMAGE' but found '$IMG'."
 pass "Deployment '$DEP' has correct replicas, container name, and image."
 
 INIT_NAME="$(echo "$DEP_JSON" | jq -r '.spec.template.spec.initContainers[0].name // empty')"
 [[ "$INIT_NAME" == "init-copy" ]] || fail "Expected initContainer name 'init-copy' but found '${INIT_NAME:-<none>}'."
 
 INIT_IMG="$(echo "$DEP_JSON" | jq -r '.spec.template.spec.initContainers[0].image // empty')"
-[[ "$INIT_IMG" == "$EXPECT_INIT_IMAGE" ]] || fail "Expected initContainer image '$EXPECT_INIT_IMAGE' but found '${INIT_IMG:-<none>}'."
+ace image "$INIT_IMG" "$EXPECT_INIT_IMAGE" || fail "Expected initContainer image '$EXPECT_INIT_IMAGE' but found '${INIT_IMG:-<none>}'."
 pass "InitContainer '$INIT_NAME' configured correctly."
 
 CM_VOL_NAME="$(echo "$DEP_JSON" | jq -r --arg cm "$CM" \
   '.spec.template.spec.volumes[]? | select(.configMap.name == $cm) | .name' | head -n1)"
 [[ -n "$CM_VOL_NAME" ]] || fail "No volume backed by ConfigMap '$CM' found in Deployment '$DEP'."
 
-EMPTYDIR_VOL_NAME="$(echo "$DEP_JSON" | jq -r \
-  '.spec.template.spec.volumes[]? | select(has("emptyDir")) | .name' | head -n1)"
+EMPTYDIR_VOL_NAME="$(echo "$DEP_JSON" | jq -r --arg v "$(ace mount "$NS" "deploy/$DEP" /usr/share/nginx/html strawhat-nginx || true)" \
+  '[.spec.template.spec.volumes[]? | select(has("emptyDir")) | .name] | (map(select(. == $v)) + .)[0] // empty')"
 [[ -n "$EMPTYDIR_VOL_NAME" ]] || fail "No emptyDir volume found in Deployment '$DEP' (needed to share the copied file with the main container)."
 pass "Deployment defines a ConfigMap volume ('$CM_VOL_NAME') and an emptyDir volume ('$EMPTYDIR_VOL_NAME')."
 
@@ -63,12 +64,12 @@ INIT_MOUNTS_CM="$(echo "$DEP_JSON" | jq -r --arg v "$CM_VOL_NAME" \
 [[ -n "$INIT_MOUNTS_CM" ]] || fail "InitContainer '$INIT_NAME' does not mount the ConfigMap volume '$CM_VOL_NAME'."
 
 INIT_HTML_MOUNT="$(echo "$DEP_JSON" | jq -r --arg v "$EMPTYDIR_VOL_NAME" \
-  '.spec.template.spec.initContainers[0].volumeMounts[]? | select(.name == $v) | .mountPath')"
+  '.spec.template.spec.initContainers[0].volumeMounts[]? | select(.name == $v) | .mountPath | rtrimstr("/")')"
 [[ "$INIT_HTML_MOUNT" == "/usr/share/nginx/html" ]] \
   || fail "InitContainer '$INIT_NAME' must mount the emptyDir volume at /usr/share/nginx/html (found '${INIT_HTML_MOUNT:-<not mounted>}')."
 
 MAIN_HTML_MOUNT="$(echo "$DEP_JSON" | jq -r --arg v "$EMPTYDIR_VOL_NAME" \
-  '.spec.template.spec.containers[0].volumeMounts[]? | select(.name == $v) | .mountPath')"
+  '.spec.template.spec.containers[0].volumeMounts[]? | select(.name == $v) | .mountPath | rtrimstr("/")')"
 [[ "$MAIN_HTML_MOUNT" == "/usr/share/nginx/html" ]] \
   || fail "Container 'strawhat-nginx' must mount the same emptyDir volume ('$EMPTYDIR_VOL_NAME') at /usr/share/nginx/html (found '${MAIN_HTML_MOUNT:-<not mounted, or mounting a different volume>}')."
 

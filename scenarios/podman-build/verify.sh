@@ -29,22 +29,10 @@ echo "✅ Project setup verified"
 echo ""
 echo "📋 Phase 2: Verifying OCI archive creation..."
 
-ARCHIVE_PATH="/root/blackhole-project/blackhole-monitoring.tar"
+# Der Ablageort auf controlplane ist nicht vorgegeben.
+ARCHIVE_PATH="$(find /root /opt /home /tmp -xdev -name blackhole-monitoring.tar -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn | sed -n '1s/^[^ ]* //p' || true)"  # das neueste
+[[ -n "$ARCHIVE_PATH" ]] || fail "blackhole-monitoring.tar not found. Build the image and save it with: podman save --format oci-archive -o blackhole-monitoring.tar $IMAGE_NAME"
 
-if [[ ! -f "$ARCHIVE_PATH" ]]; then
-  echo "⚠️ Archive $ARCHIVE_PATH not found. Attempting to create OCI archive from local image..."
-  # Ensure image exists locally
-  if podman images --format '{{.Repository}}:{{.Tag}}' | grep -qxF "$IMAGE_NAME"; then
-    echo "📦 Found local image $IMAGE_NAME — saving as OCI archive..."
-    # Use oci-archive format explicitly
-    podman save --format oci-archive -o "$ARCHIVE_PATH" "$IMAGE_NAME" || fail "podman save failed while creating OCI archive"
-    echo "✅ Created OCI archive at $ARCHIVE_PATH"
-  else
-    fail "blackhole-monitoring.tar not found and local image $IMAGE_NAME does not exist. Build the image or provide the tar."
-  fi
-fi
-
-# Check archive is not empty
 ARCHIVE_SIZE=$(stat -f%z "$ARCHIVE_PATH" 2>/dev/null || stat -c%s "$ARCHIVE_PATH" 2>/dev/null || echo "0")
 [[ "$ARCHIVE_SIZE" -gt 1000000 ]] || fail "Archive file seems too small ($ARCHIVE_SIZE bytes). Ensure you saved a complete container image."
 
@@ -116,7 +104,7 @@ ssh node01 "podman ps | grep -q 'blackhole-monitoring'" || fail "Container 'blac
 ssh node01 "podman ps --format '{{.Names}}' | grep -q '^blackhole-monitoring$'" || fail "Container name is not exactly 'blackhole-monitoring'. Check the container name."
 
 # Check container status is running
-CONTAINER_STATUS=$(ssh node01 "podman ps --format '{{.Status}}' --filter name=blackhole-monitoring")
+CONTAINER_STATUS=$(ssh node01 "podman ps --format '{{.Status}}' --filter name=^blackhole-monitoring$")
 echo "$CONTAINER_STATUS" | grep -q "Up" || fail "Container 'blackhole-monitoring' is not in running state. Status: $CONTAINER_STATUS"
 
 echo "✅ Container 'blackhole-monitoring' is running successfully"

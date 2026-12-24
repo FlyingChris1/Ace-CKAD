@@ -121,6 +121,12 @@ pass "Found $DEMON_PODS running demon-slayer pods"
 
 echo ""
 echo "=========================================="
+qos(){ kubectl -n "$NS" get pods -l "app=$1" -o json | jq -r '[.items[] | select(.metadata.deletionTimestamp == null) | .status.qosClass] | unique | join(",")'; }
+QOS_N="$(qos naruto)"; QOS_D="$(qos demon-slayer)"
+[[ "$QOS_N" == "Burstable" ]] || fail "naruto pods should have QoS class Burstable (found '$QOS_N')"
+[[ "$QOS_D" == "Guaranteed" ]] || fail "demon-slayer pods should have QoS class Guaranteed, different from naruto (found '$QOS_D')"
+pass "QoS classes differ: naruto=$QOS_N, demon-slayer=$QOS_D"
+
 pass "All verification checks passed! Resources are correctly configured."
 echo "=========================================="
 echo ""

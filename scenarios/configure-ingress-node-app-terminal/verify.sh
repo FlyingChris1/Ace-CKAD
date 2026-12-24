@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NAMESPACE="node-app"
 INGRESS_NAME="multi-endpoint-ingress"
@@ -21,44 +22,13 @@ INGRESS_CLASS=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath=
 [[ "$INGRESS_CLASS" == "nginx" ]] || fail "IngressClassName must be 'nginx'. Current: '$INGRESS_CLASS'"
 
 # Verify Host is configured correctly
-INGRESS_HOST=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].host}' 2>/dev/null || echo "")
-[[ "$INGRESS_HOST" == "$DOMAIN" ]] || fail "Ingress host must be '$DOMAIN'. Current: '$INGRESS_HOST'"
-
-# Verify number of paths (should be 2)
-PATH_COUNT=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].http.paths[*].path}' 2>/dev/null | wc -w)
-[[ "$PATH_COUNT" -ge "2" ]] || fail "Ingress must have at least 2 paths. Current count: $PATH_COUNT"
-
-# Verify /terminal path exists
-TERMINAL_PATH=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].http.paths[?(@.path=="/terminal")].path}' 2>/dev/null || echo "")
-[[ "$TERMINAL_PATH" == "/terminal" ]] || fail "Path '/terminal' not found in Ingress configuration."
-
-# Verify /app path exists
-APP_PATH=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].http.paths[?(@.path=="/app")].path}' 2>/dev/null || echo "")
-[[ "$APP_PATH" == "/app" ]] || fail "Path '/app' not found in Ingress configuration."
-
-# Verify /terminal PathType is Prefix
-TERMINAL_PATHTYPE=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].http.paths[?(@.path=="/terminal")].pathType}' 2>/dev/null || echo "")
-[[ "$TERMINAL_PATHTYPE" == "Prefix" ]] || fail "PathType for /terminal must be 'Prefix'. Current: '$TERMINAL_PATHTYPE'"
-
-# Verify /app PathType is Prefix
-APP_PATHTYPE=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].http.paths[?(@.path=="/app")].pathType}' 2>/dev/null || echo "")
-[[ "$APP_PATHTYPE" == "Prefix" ]] || fail "PathType for /app must be 'Prefix'. Current: '$APP_PATHTYPE'"
-
-# Verify backend service name for /terminal
-TERMINAL_BACKEND=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].http.paths[?(@.path=="/terminal")].backend.service.name}' 2>/dev/null || echo "")
-[[ "$TERMINAL_BACKEND" == "$SERVICE_NAME" ]] || fail "Backend service for /terminal must be '$SERVICE_NAME'. Current: '$TERMINAL_BACKEND'"
-
-# Verify backend service name for /app
-APP_BACKEND=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].http.paths[?(@.path=="/app")].backend.service.name}' 2>/dev/null || echo "")
-[[ "$APP_BACKEND" == "$SERVICE_NAME" ]] || fail "Backend service for /app must be '$SERVICE_NAME'. Current: '$APP_BACKEND'"
-
-# Verify backend service port for /terminal
-TERMINAL_PORT=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].http.paths[?(@.path=="/terminal")].backend.service.port.number}' 2>/dev/null || echo "")
-[[ "$TERMINAL_PORT" == "80" ]] || fail "Backend service port for /terminal must be 80. Current: '$TERMINAL_PORT'"
-
-# Verify backend service port for /app
-APP_PORT=$(kubectl -n "$NAMESPACE" get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].http.paths[?(@.path=="/app")].backend.service.port.number}' 2>/dev/null || echo "")
-[[ "$APP_PORT" == "80" ]] || fail "Backend service port for /app must be 80. Current: '$APP_PORT'"
+# Mehrere Regeln für denselben Host und Ports per Name sind gleichwertig.
+for P in /terminal /app; do
+  read -r BACKEND PTYPE _ <<<"$(ace route "$NAMESPACE" "$INGRESS_NAME" "$DOMAIN" "$P")"
+  [[ -n "$BACKEND" ]] || fail "No rule for $DOMAIN$P found in the Ingress."
+  [[ "$BACKEND" == "$SERVICE_NAME:80" ]] || fail "$DOMAIN$P must route to '$SERVICE_NAME:80'. Current: '$BACKEND'"
+  [[ "$PTYPE" == "Prefix" ]] || fail "PathType for $P must be 'Prefix'. Current: '$PTYPE'"
+done
 
 # Verify service exists
 kubectl -n "$NAMESPACE" get service "$SERVICE_NAME" >/dev/null 2>&1 \

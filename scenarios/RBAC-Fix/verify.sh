@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="project-alpha"
 SA="dev-user-1"
@@ -22,9 +23,7 @@ kubectl -n "$NS" get role "$ROLE" >/dev/null 2>&1 || fail "Role '$ROLE' not foun
 kubectl -n "$NS" get rolebinding "$RB" >/dev/null 2>&1 || fail "RoleBinding '$RB' not found in '$NS'."
 
 # Role must contain plural 'configmaps'
-if ! kubectl -n "$NS" get role "$ROLE" -o json | jq -e '.rules[]?.resources? | index("configmaps")' >/dev/null; then
-  fail "Role '$ROLE' does not grant access to 'configmaps' (plural)."
-fi
+WHY="$(ace rbac "$NS" "$ROLE" core/configmaps:list)" || fail "Role '$ROLE' does not grant access to 'configmaps' ($WHY)."
 pass "Role '$ROLE' grants access to 'configmaps'."
 
 # RoleBinding should point to the right SA and Role

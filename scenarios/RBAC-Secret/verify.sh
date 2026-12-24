@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="finance"
 SA="specific-secret-reader-sa"
@@ -39,17 +40,8 @@ pass "ServiceAccount '$SA' exists"
 kubectl -n "$NS" get role "$ROLE" >/dev/null 2>&1 \
   || fail "Role '$ROLE' not found in '$NS'."
 
-RULE_OK=$(kubectl -n "$NS" get role "$ROLE" -o json | jq -r --arg s "$SECRET" '
-  .rules[]?
-  | select(((.apiGroups // []) | index(""))     != null)
-  | select(((.resources  // []) | index("secrets")) != null)
-  | select(((.verbs      // []) | index("get"))  != null)
-  | select(((.resourceNames // []) | index($s)) != null)
-  | "ok"
-' | head -n1)
-
-[[ "$RULE_OK" == "ok" ]] \
-  || fail "Role '$ROLE' must allow verb 'get' on core resource 'secrets' restricted to resourceNames=['$SECRET']. Check your Role rules."
+WHY="$(ace rbac "$NS" "$ROLE" "core/secrets:get@$SECRET" only)" \
+  || fail "Role '$ROLE' must allow only verb 'get' on 'secrets' restricted to resourceNames=['$SECRET'] ($WHY)."
 pass "Role '$ROLE' has correct rule (get on secrets/$SECRET only)"
 
 # 5) RoleBinding exists and references the correct Role
@@ -63,11 +55,8 @@ ROLE_REF_NAME=$(kubectl -n "$NS" get rolebinding "$RB" -o jsonpath='{.roleRef.na
 pass "RoleBinding '$RB' references Role '$ROLE'"
 
 # 6) RoleBinding binds the correct ServiceAccount
-SUB_KIND=$(kubectl -n "$NS" get rolebinding "$RB" -o jsonpath='{.subjects[0].kind}')
-SUB_NAME=$(kubectl -n "$NS" get rolebinding "$RB" -o jsonpath='{.subjects[0].name}')
-SUB_NS=$(kubectl -n "$NS"   get rolebinding "$RB" -o jsonpath='{.subjects[0].namespace}')
-[[ "$SUB_KIND" == "ServiceAccount" && "$SUB_NAME" == "$SA" && "$SUB_NS" == "$NS" ]] \
-  || fail "RoleBinding '$RB' must bind ServiceAccount '$SA' in namespace '$NS' (found: kind=$SUB_KIND name=$SUB_NAME namespace=$SUB_NS)."
+kubectl -n "$NS" get rolebinding "$RB" -o json | jq -e --arg sa "$SA" --arg ns "$NS" '.subjects[]? | select(.kind == "ServiceAccount" and .name == $sa and .namespace == $ns)' >/dev/null \
+  || fail "RoleBinding '$RB' must bind ServiceAccount '$SA' in namespace '$NS'."
 pass "RoleBinding '$RB' binds ServiceAccount '$SA'"
 
 # 7) Effective permission checks

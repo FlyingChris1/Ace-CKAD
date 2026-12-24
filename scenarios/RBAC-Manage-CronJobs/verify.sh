@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="batch-processing"
 SA="cron-manager-sa"
@@ -22,25 +23,8 @@ kubectl -n "$NS" get sa "$SA" >/dev/null 2>&1 || fail "ServiceAccount '$SA' not 
 kubectl -n "$NS" get role "$ROLE" >/dev/null 2>&1 || fail "Role '$ROLE' not found in '$NS'."
 
 # 4) Role rules include cronjobs in batch with all required verbs (allow extras)
-REQUIRED_VERBS=(create delete get list patch update watch)
-
-# Grab the unique verbs on rules that target cronjobs in the batch API group
-mapfile -t ROLE_VERBS < <(
-  kubectl -n "$NS" get role "$ROLE" -o json \
-  | jq -r '.rules[]? 
-      | select((.apiGroups // []) | index("batch"))
-      | select((.resources // []) | index("cronjobs"))
-      | .verbs[]' \
-  | sort -u
-)
-
-# Build a set for quick membership checks
-HAVE_VERBS=" ${ROLE_VERBS[*]} "
-for v in "${REQUIRED_VERBS[@]}"; do
-  if [[ "$HAVE_VERBS" != *" $v "* ]]; then
-    fail "Role '$ROLE' is missing required verb '$v' on resource 'cronjobs.batch'."
-  fi
-done
+WHY="$(ace rbac "$NS" "$ROLE" batch/cronjobs:get,list,watch,create,update,patch,delete only 'batch/cronjobs:deletecollection,*')" \
+  || fail "Role '$ROLE' must allow managing cronjobs.batch and nothing else ($WHY)."
 
 # 5) RoleBinding exists
 kubectl -n "$NS" get rolebinding "$RB" >/dev/null 2>&1 || fail "RoleBinding '$RB' not found in '$NS'."
@@ -51,10 +35,7 @@ RB_ROLE_NAME=$(kubectl -n "$NS" get rolebinding "$RB" -o jsonpath='{.roleRef.nam
 [[ "$RB_ROLE_KIND" == "Role" && "$RB_ROLE_NAME" == "$ROLE" ]] \
   || fail "RoleBinding '$RB' must reference Role '$ROLE' (found $RB_ROLE_KIND/$RB_ROLE_NAME)."
 
-SUB_KIND=$(kubectl -n "$NS" get rolebinding "$RB" -o jsonpath='{.subjects[0].kind}')
-SUB_NAME=$(kubectl -n "$NS" get rolebinding "$RB" -o jsonpath='{.subjects[0].name}')
-SUB_NS=$(kubectl -n "$NS" get rolebinding "$RB" -o jsonpath='{.subjects[0].namespace}')
-[[ "$SUB_KIND" == "ServiceAccount" && "$SUB_NAME" == "$SA" && "$SUB_NS" == "$NS" ]] \
+kubectl -n "$NS" get rolebinding "$RB" -o json | jq -e --arg sa "$SA" --arg ns "$NS" '.subjects[]? | select(.kind == "ServiceAccount" and .name == $sa and .namespace == $ns)' >/dev/null \
   || fail "RoleBinding '$RB' must bind ServiceAccount '$SA' in namespace '$NS'."
 
 # 7) Auth checks using exit codes (most reliable)

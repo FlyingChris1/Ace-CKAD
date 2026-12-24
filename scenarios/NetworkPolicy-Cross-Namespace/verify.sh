@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS_SRC="netpol-demo9"
 NS_TGT="external-ns"
@@ -33,63 +34,17 @@ kubectl get netpol "$NP" -n "$NS_SRC" >/dev/null 2>&1 \
   || fail "NetworkPolicy '$NP' not found in '$NS_SRC'. Create it with the correct spec."
 pass "NetworkPolicy '$NP' exists in '$NS_SRC'"
 
-SPEC="$(kubectl get netpol "$NP" -n "$NS_SRC" -o json)"
-
-# 4) policyTypes includes Egress
-echo "$SPEC" | jq -e '.spec.policyTypes | index("Egress") != null' >/dev/null \
-  || fail "policyTypes must include 'Egress'."
-pass "policyTypes includes Egress"
-
-# 5) podSelector matches app=source
-SRC_LABEL="$(echo "$SPEC" | jq -r '.spec.podSelector.matchLabels.app // empty')"
-[ "$SRC_LABEL" = "source" ] \
-  || fail "podSelector must match label app=source (found: '${SRC_LABEL}')."
-pass "podSelector matches app=source"
-
-# 6) At least one egress rule exists
-EG_LEN="$(echo "$SPEC" | jq '.spec.egress | length')"
-[ "${EG_LEN:-0}" -ge 1 ] \
-  || fail "No egress rules found. Add an egress rule targeting '$NS_TGT'/app=target on TCP/80."
-pass "Egress rules exist"
-
-# 7) Verify the egress rule targets external-ns + app=target + TCP/80
-#
-# In Kubernetes NetworkPolicy, when namespaceSelector and podSelector appear
-# together in the SAME to[] entry they are stored as sibling keys on that
-# object — NOT as nested items inside an array. So the JSON looks like:
-#   "to": [ { "namespaceSelector": {...}, "podSelector": {...} } ]
-#
-# The jq query below handles BOTH valid forms students may write:
-#   Form A (combined): to[i] has BOTH namespaceSelector AND podSelector
-#   Form B (separate): one to[i] has namespaceSelector, another has podSelector
-#   (Form A is the correct one for "AND" logic; Form B gives "OR" logic)
-
-RULE_OK="$(echo "$SPEC" | jq -r \
-  --arg ns "$NS_TGT" \
-  '# Form A: namespaceSelector + podSelector in the SAME to[] entry (correct AND logic)
-   .spec.egress[] |
-   select(
-     (
-       .to[]? |
-       (.namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == $ns)
-       and
-       (.podSelector.matchLabels.app == "target")
-     )
-     and
-     (
-       .ports[]? |
-       (.protocol == "TCP") and (.port == 80 or .port == "80")
-     )
-   ) | "ok"
-  ' | head -n1)"
-
-[ "$RULE_OK" = "ok" ] \
-  || fail "No valid egress rule found. The rule must:
-  - Target namespace '$NS_TGT' via namespaceSelector (kubernetes.io/metadata.name: $NS_TGT)
-  - Target pods with label app=target via podSelector (in the SAME to[] entry)
-  - Allow TCP port 80
-  Both selectors must be in the same 'to' list entry for AND logic."
-pass "Egress rule correctly targets '$NS_TGT'/app=target on TCP/80"
+# Die Policy wird für einzelne Verbindungen ausgewertet. matchLabels, matchExpressions,
+# getrennte oder zusammengefasste Regeln und benannte Ports sind damit gleichwertig.
+ace netpol "$NS_SRC" "$NP" <<'CASES' || exit 1
++ sel app=source # podSelector must select app=source
+- sel app=other # podSelector must select only app=source
++ out app=source external-ns/app=target TCP/80 # app=target in external-ns must be reachable on TCP/80
+- out app=source external-ns/app=other TCP/80 # Only app=target may be reachable. namespaceSelector and podSelector must be in the same 'to' entry
+- out app=source ./app=target TCP/80 # Only namespace external-ns may be reachable. namespaceSelector and podSelector must be in the same 'to' entry
+- out app=source external-ns/app=target TCP/443 # Only TCP port 80 may be open (is Egress listed in policyTypes?)
+CASES
+pass "Egress is limited to '$NS_TGT'/app=target on TCP/80"
 
 # 8) Live connectivity test from source-pod to target-svc
 echo ""

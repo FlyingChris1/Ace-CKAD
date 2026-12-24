@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="jupiter"
 NP="np-redis"
@@ -23,95 +24,22 @@ kubectl -n "$NS" get networkpolicy "$NP" >/dev/null 2>&1 \
   || fail "NetworkPolicy '$NP' not found in '$NS'."
 pass "NetworkPolicy '$NP' exists"
 
-JSON="$(kubectl -n "$NS" get networkpolicy "$NP" -o json)"
-
-# 3) podSelector targets app=redis
-SEL_OK="$(echo "$JSON" | jq -r '
-  (.spec.podSelector.matchLabels.app == "redis")
-  or
-  (
-    [.spec.podSelector.matchExpressions[]? |
-      select(.key == "app" and .operator == "In" and (.values | index("redis")))
-    ] | length > 0
-  )
-')"
-[ "$SEL_OK" = "true" ] \
-  || fail "podSelector must target app=redis (via matchLabels or matchExpressions)."
-pass "podSelector targets app=redis"
-
-# 4) policyTypes includes Ingress and Egress
-TYPES="$(echo "$JSON" | jq -r '[.spec.policyTypes[]?] | unique | join(",")')"
-echo "$TYPES" | grep -q "Ingress" || fail "policyTypes must include 'Ingress' (found: $TYPES)."
-echo "$TYPES" | grep -q "Egress"  || fail "policyTypes must include 'Egress' (found: $TYPES)."
-pass "policyTypes includes Ingress and Egress"
-
-# 5) Ingress allows TCP port 6379
-INGRESS_6379="$(echo "$JSON" | jq '
-  [.spec.ingress[]?.ports[]? |
-    select((.protocol // "TCP") == "TCP" and (.port == 6379 or .port == "6379"))
-  ] | length
-')"
-[ "${INGRESS_6379:-0}" -ge 1 ] \
-  || fail "No ingress rule allows TCP port 6379."
-pass "Ingress allows TCP port 6379"
-
-# 6) Ingress 'from' includes app1 AND app2
-FROM_HAS_APP1="$(echo "$JSON" | jq -r '
-  [.spec.ingress[]?.from[]?.podSelector |
-    select(
-      (.matchLabels.app == "app1")
-      or
-      ([.matchExpressions[]? | select(.key == "app" and .operator == "In" and (.values | index("app1")))] | length > 0)
-    )
-  ] | length > 0
-')"
-
-FROM_HAS_APP2="$(echo "$JSON" | jq -r '
-  [.spec.ingress[]?.from[]?.podSelector |
-    select(
-      (.matchLabels.app == "app2")
-      or
-      ([.matchExpressions[]? | select(.key == "app" and .operator == "In" and (.values | index("app2")))] | length > 0)
-    )
-  ] | length > 0
-')"
-
-[ "$FROM_HAS_APP1" = "true" ] \
-  || fail "Ingress 'from' does not allow pods with label app=app1 (checked matchLabels and matchExpressions)."
-[ "$FROM_HAS_APP2" = "true" ] \
-  || fail "Ingress 'from' does not allow pods with label app=app2 (checked matchLabels and matchExpressions)."
-pass "Ingress 'from' allows app1 and app2 (matchLabels or matchExpressions accepted)"
-
-# 7) Egress allows DNS (UDP/53 and TCP/53)
-EGRESS_UDP53="$(echo "$JSON" | jq '
-  [.spec.egress[]?.ports[]? |
-    select((.protocol // "UDP") == "UDP" and (.port == 53 or .port == "53"))
-  ] | length
-')"
-EGRESS_TCP53="$(echo "$JSON" | jq '
-  [.spec.egress[]?.ports[]? |
-    select((.protocol // "TCP") == "TCP" and (.port == 53 or .port == "53"))
-  ] | length
-')"
-[ "${EGRESS_UDP53:-0}" -ge 1 ] || fail "Egress does not allow UDP port 53 (DNS)."
-[ "${EGRESS_TCP53:-0}" -ge 1 ] || fail "Egress does not allow TCP port 53 (DNS)."
-pass "Egress allows DNS (UDP/53 and TCP/53)"
-
-# ============================================================================
-# 8) Live connectivity test
-#
-# Speed notes vs. the original:
-#   - Timeout dropped from 5s -> 2s. 2s is plenty for an in-cluster TCP
-#     check; the blocked case (test-pod) used to eat the full 5s timeout
-#     every single run just to confirm it's blocked.
-#   - The two `kubectl exec` checks now run in PARALLEL (background jobs +
-#     `wait`) instead of sequentially, so you pay the cost once instead
-#     of twice.
-#
-# We still use `nc -zv` (not /dev/tcp) since the busybox image's `sh`
-# (ash) doesn't support /dev/tcp redirection — nc is the reliable option
-# here.
-# ============================================================================
+# Die Policy wird für einzelne Verbindungen ausgewertet. matchLabels, matchExpressions,
+# getrennte oder zusammengefasste Regeln und benannte Ports sind damit gleichwertig.
+ace netpol "$NS" "$NP" <<'CASES' || exit 1
++ sel app=redis # podSelector must target app=redis
+- sel app=app1 # podSelector must target only app=redis
++ in app=redis ./app=app1 TCP/6379 # app=app1 must be allowed on TCP/6379
++ in app=redis ./app=app2 TCP/6379 # app=app2 must be allowed on TCP/6379
+- in app=redis ./app=test-pod TCP/6379 # Other Pods (e.g. test-pod) must be blocked
+- in app=redis ./_ TCP/6379 # Pods without a matching label must be blocked
+- in app=redis ./app=app1 TCP/80 # Only TCP port 6379 may be open for app1 and app2
++ out app=redis kube-system/k8s-app=kube-dns UDP/53 # Egress for DNS on UDP/53 must be allowed
++ out app=redis kube-system/k8s-app=kube-dns TCP/53 # Egress for DNS on TCP/53 must be allowed
+CASES
+kubectl -n "$NS" get networkpolicy "$NP" -o json | jq -e '.spec.policyTypes | index("Egress")' >/dev/null \
+  || fail "policyTypes must include 'Egress'."
+pass "Policy allows exactly app1 and app2 on TCP/6379, plus DNS egress"
 
 echo ""
 echo "── Live connectivity test (using nc -zv, parallel, 2s timeout) ─────────"

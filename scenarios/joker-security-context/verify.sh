@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="joker"
 DEP="joker-deployment"
@@ -28,7 +29,7 @@ kubectl wait --for=condition=available --timeout=90s deployment/"$DEP" -n "$NS" 
 pass "Deployment is ready"
 
 # 4) Check runAsUser is set to 3000
-RUN_AS_USER=$(kubectl -n "$NS" get deployment "$DEP" -o jsonpath='{.spec.template.spec.containers[?(@.name=="'"$CONTAINER"'")].securityContext.runAsUser}')
+RUN_AS_USER=$(ace sec "$NS" "deploy/$DEP" runAsUser "$CONTAINER" || true)  # Pod- oder Container-Ebene
 [[ "$RUN_AS_USER" == "3000" ]] || fail "Container must run as user ID 3000 (found: '$RUN_AS_USER')."
 pass "Container configured to run as user ID 3000"
 
@@ -95,7 +96,7 @@ fi
 pass "✨ Verified: Container is actually running as user ID 3000"
 
 # 11) Verify securityContext in pod spec
-POD_RUN_AS_USER=$(kubectl -n "$NS" get pod "$POD_NAME" -o jsonpath='{.spec.containers[?(@.name=="'"$CONTAINER"'")].securityContext.runAsUser}')
+POD_RUN_AS_USER=$(ace sec "$NS" "pod/$POD_NAME" runAsUser "$CONTAINER" || true)
 POD_PRIV_ESC=$(kubectl -n "$NS" get pod "$POD_NAME" -o jsonpath='{.spec.containers[?(@.name=="'"$CONTAINER"'")].securityContext.allowPrivilegeEscalation}')
 
 [[ "$POD_RUN_AS_USER" == "3000" ]] || fail "Pod spec does not show runAsUser: 3000."
@@ -117,15 +118,13 @@ READY_REPLICAS=$(kubectl -n "$NS" get deployment "$DEP" -o jsonpath='{.status.re
 pass "All replicas are ready: $READY_REPLICAS/$DESIRED_REPLICAS"
 
 # 14) Verify YAML file contains the changes
-if grep -q "runAsUser: 3000" "$YAML_PATH" && \
-   grep -q "allowPrivilegeEscalation: false" "$YAML_PATH" && \
-   grep -q "NET_BIND_SERVICE" "$YAML_PATH" && \
-   grep -q "NET_RAW" "$YAML_PATH" && \
-   grep -q "NET_ADMIN" "$YAML_PATH"; then
-    pass "YAML file contains all required security configurations"
-else
-    fail "YAML file is missing some security configurations."
-fi
+FILE_CAPS=" $(ace sec "$NS" "file:$YAML_PATH" capabilities.add "$CONTAINER" || true) "
+[[ "$(ace sec "$NS" "file:$YAML_PATH" runAsUser "$CONTAINER" || true)" == "3000" ]] || fail "'$YAML_PATH' does not set runAsUser: 3000."
+[[ "$(ace sec "$NS" "file:$YAML_PATH" allowPrivilegeEscalation "$CONTAINER" || true)" == "false" ]] || fail "'$YAML_PATH' does not set allowPrivilegeEscalation: false."
+for CAP in NET_BIND_SERVICE NET_RAW NET_ADMIN; do
+  [[ "$FILE_CAPS" == *" $CAP "* ]] || fail "'$YAML_PATH' does not add capability $CAP."
+done
+pass "YAML file contains all required security configurations"
 
 echo ""
 pass "🎉 Verification successful! Security context configured correctly:"

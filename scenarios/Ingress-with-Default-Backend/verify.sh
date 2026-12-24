@@ -1,6 +1,7 @@
 #!/bin/bash
 # Verification script for Ingress 'site-ingress' with default backend
 set -uo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="main"
 ING="site-ingress"
@@ -46,10 +47,8 @@ ANN=$(echo "$INGRESS_JSON" | jq -r --arg k "$ANN_KEY" '.metadata.annotations[$k]
 ok "Annotation rewrite-target: /"
 
 # -- Host rule: main.example.com → main-site-svc:80 at path / --
-HOST_RULE=$(echo "$INGRESS_JSON" | jq -r --arg host "$HOST" '
-  .spec.rules[]? | select(.host == $host) | .http.paths[]?
-  | select(.path == "/") | "\(.backend.service.name):\(.backend.service.port.number)"
-' | head -n1)
+# Mehrere Regeln für denselben Host und Ports per Name sind gleichwertig.
+HOST_RULE=$(ace route "$NS" "$ING" "$HOST" / | cut -d" " -f1)
 [[ "$HOST_RULE" == "main-site-svc:80" ]] \
   || fail "Host rule for '$HOST' must route path '/' to 'main-site-svc:80' (found: '${HOST_RULE:-<none>}')"
 ok "Host rule: $HOST / -> main-site-svc:80"
@@ -62,6 +61,10 @@ ok "Host rule: $HOST / -> main-site-svc:80"
 # (visible in 'kubectl describe ingress' under "Default backend:").
 DEF_SVC=$(echo "$INGRESS_JSON"  | jq -r '.spec.defaultBackend.service.name // empty')
 DEF_PORT=$(echo "$INGRESS_JSON" | jq -r '.spec.defaultBackend.service.port.number // empty')
+if [[ -z "$DEF_PORT" ]]; then
+  DEF_NAME=$(echo "$INGRESS_JSON" | jq -r '.spec.defaultBackend.service.port.name // empty')
+  DEF_PORT=$(kubectl -n "$NS" get svc "${DEF_SVC:-none}" -o json 2>/dev/null | jq -r --arg n "$DEF_NAME" '.spec.ports[] | select(.name == $n) | .port')
+fi
 [[ "$DEF_SVC" == "error-page-svc" ]] \
   || fail "defaultBackend service must be 'error-page-svc' (found: '${DEF_SVC:-<none>}')"
 [[ "$DEF_PORT" == "80" ]] \

@@ -10,7 +10,7 @@ fail(){ echo "❌ $1"; exit 1; }
 
 [ -f "$DOCKER_TAR" ] || fail "Docker archive missing"
 [ -s "$DOCKER_TAR" ] || fail "Docker archive empty"
-tar -tf "$DOCKER_TAR" | grep -q manifest.json || fail "Docker archive missing manifest.json"
+tar -tf "$DOCKER_TAR" | grep manifest.json >/dev/null || fail "Docker archive missing manifest.json"
 pass "Docker archive valid"
 
 if docker load -i "$DOCKER_TAR" >/dev/null 2>&1; then
@@ -19,5 +19,5 @@ fi
 
 [ -f "$OCI_TAR" ] || fail "OCI archive missing"
 [ -s "$OCI_TAR" ] || fail "OCI archive empty"
-tar -tf "$OCI_TAR" | grep -q oci-layout || fail "OCI archive missing oci-layout"
+tar -tf "$OCI_TAR" | grep oci-layout >/dev/null || fail "OCI archive missing oci-layout"
 pass "OCI archive valid"

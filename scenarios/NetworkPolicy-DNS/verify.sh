@@ -1,6 +1,7 @@
 #!/bin/bash
 # Verification script for "deny-all-except-dns" NetworkPolicy
 set -uo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 ns="netpol-demo2"
 np="deny-all-except-dns"
@@ -22,40 +23,19 @@ kubectl get netpol "$np" -n "$ns" >/dev/null 2>&1 \
   || fail "NetworkPolicy '$np' not found in '$ns' (must be named exactly '$np')"
 ok "NetworkPolicy '$np' exists"
 
-spec_json="$(kubectl get netpol "$np" -n "$ns" -o json)"
-
-echo "$spec_json" | jq -e '.spec.policyTypes | index("Ingress")' >/dev/null \
-  || fail "policyTypes missing 'Ingress'"
-echo "$spec_json" | jq -e '.spec.policyTypes | index("Egress")'  >/dev/null \
-  || fail "policyTypes missing 'Egress'"
-ok "policyTypes include Ingress and Egress"
-
-app_label="$(echo "$spec_json" | jq -r '.spec.podSelector.matchLabels.app // empty')"
-[[ "$app_label" == "isolated" ]] || fail "podSelector does not target label app=isolated"
-ok "podSelector targets app=isolated"
-
-# Ingress default deny: accept [] or null/absent
-echo "$spec_json" | jq -e '((.spec.ingress // []) | length) == 0' >/dev/null \
-  || fail "ingress should be empty (default deny)"
-ok "ingress is empty (default deny)"
-
-# Egress: exactly one rule
-eg_len="$(echo "$spec_json" | jq '.spec.egress // [] | length')"
-[[ "$eg_len" -eq 1 ]] || fail "egress should contain exactly 1 rule (found $eg_len)"
-ok "egress has exactly one rule"
-
-# Egress: that rule has exactly one port and it is UDP/53
-ports_len="$(echo "$spec_json" | jq '.spec.egress[0].ports // [] | length')"
-[[ "$ports_len" -eq 1 ]] || fail "egress rule should have exactly 1 port (found $ports_len)"
-
-proto="$(echo "$spec_json" | jq -r '.spec.egress[0].ports[0].protocol // "UDP"')"
-portv="$(echo "$spec_json" | jq -r '.spec.egress[0].ports[0].port')"
-[[ "$proto" == "UDP" && "$portv" == "53" ]] || fail "egress port must be UDP/53 (found $proto/$portv)"
-ok "egress allows only UDP/53"
-
-# Egress: no destinations restricted
-echo "$spec_json" | jq -e '((.spec.egress[0].to // []) | length) == 0' >/dev/null \
-  || fail "egress rule should not restrict destinations with 'to:' (should be absent/empty)"
-ok "egress has no destination restrictions (DNS to anywhere)"
+# Die Policy wird für einzelne Verbindungen ausgewertet. matchLabels, matchExpressions,
+# getrennte oder zusammengefasste Regeln und benannte Ports sind damit gleichwertig.
+ace netpol "$ns" "$np" <<'CASES' || exit 1
++ sel app=isolated # podSelector must target the Pod labeled app=isolated
+- sel app=other # podSelector must target only Pods labeled app=isolated
+- in app=isolated ./app=isolated TCP/80 # All incoming traffic must be blocked (policyTypes must include Ingress, without rules)
+- in app=isolated kube-system/_ UDP/53 # All incoming traffic must be blocked (policyTypes must include Ingress, without rules)
++ out app=isolated kube-system/k8s-app=kube-dns UDP/53 # DNS lookups on UDP/53 to the cluster DNS must be allowed
+- out app=isolated kube-system/k8s-app=kube-dns TCP/80 # Outgoing traffic other than UDP/53 must be blocked
+- out app=isolated ./app=other TCP/443 # Outgoing traffic other than UDP/53 must be blocked
+- out app=isolated kube-system/k8s-app=kube-dns TCP/53 # Only UDP port 53 may be open, not TCP
+- out app=isolated ./app=other UDP/5353 # Only UDP port 53 may be open
+CASES
+ok "Policy blocks everything except DNS on UDP/53"
 
 echo "✅ Verification successful! NetworkPolicy '$np' in namespace '$ns' matches the expected DNS-only egress (UDP/53) with default-deny ingress."

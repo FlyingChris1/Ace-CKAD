@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 #=== Config ================================================================
 NS="one-piece"
@@ -43,16 +44,7 @@ pass "ServiceAccount '$SA' exists"
 
 kubectl -n "$NS" get role "$ROLE" >/dev/null 2>&1 \
   || fail "Role '$ROLE' not found. Create it with the correct verbs on apps/deployments."
-ROLE_JSON="$(kubectl -n "$NS" get role "$ROLE" -o json)"
-
-jq_match '.rules[] | select((.apiGroups // []) | index("apps"))' <<< "$ROLE_JSON" \
-  || fail "Role '$ROLE' is missing apiGroup 'apps'. Deployments live under the apps API group."
-jq_match '.rules[] | select((.resources // []) | index("deployments"))' <<< "$ROLE_JSON" \
-  || fail "Role '$ROLE' is missing resource 'deployments'."
-for verb in get list watch; do
-  jq_match ".rules[] | select((.verbs // []) | index(\"$verb\"))" <<< "$ROLE_JSON" \
-    || fail "Role '$ROLE' is missing verb '$verb'."
-done
+WHY="$(ace rbac "$NS" "$ROLE" apps/deployments:get,list,watch)" || fail "Role '$ROLE' must grant get, list, watch on deployments in API group 'apps' ($WHY)."
 pass "Role '$ROLE' grants get, list, watch on apps/deployments"
 
 kubectl -n "$NS" get rolebinding "$ROLEBINDING" >/dev/null 2>&1 \
@@ -97,16 +89,7 @@ pass "ServiceAccount '$MONITOR_SA' exists"
 
 kubectl -n "$NS" get role "$MONITOR_ROLE" >/dev/null 2>&1 \
   || fail "Role '$MONITOR_ROLE' not found."
-MROLE_JSON="$(kubectl -n "$NS" get role "$MONITOR_ROLE" -o json)"
-
-jq_match '.rules[] | select((.apiGroups // []) | index("apps"))' <<< "$MROLE_JSON" \
-  || fail "Role '$MONITOR_ROLE' is missing apiGroup 'apps'."
-jq_match '.rules[] | select((.resources // []) | index("deployments"))' <<< "$MROLE_JSON" \
-  || fail "Role '$MONITOR_ROLE' is missing resource 'deployments'."
-for verb in get list watch; do
-  jq_match ".rules[] | select((.verbs // []) | index(\"$verb\"))" <<< "$MROLE_JSON" \
-    || fail "Role '$MONITOR_ROLE' is missing verb '$verb'."
-done
+WHY="$(ace rbac "$NS" "$MONITOR_ROLE" apps/deployments:get,list,watch)" || fail "Role '$MONITOR_ROLE' must grant get, list, watch on deployments in API group 'apps' ($WHY)."
 pass "Role '$MONITOR_ROLE' grants get, list, watch on apps/deployments"
 
 kubectl -n "$NS" get rolebinding "$MONITOR_RB" >/dev/null 2>&1 \

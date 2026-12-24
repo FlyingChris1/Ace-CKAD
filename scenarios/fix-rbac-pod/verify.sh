@@ -143,10 +143,8 @@ echo "Checking deployment logs for success indicators..."
 LOGS_FOUND=false
 for i in $(seq 1 6); do
   RECENT_LOGS="$(kubectl logs -n "$NS" deployment/"$DEP" --tail=50 2>/dev/null || echo '')"
-  if [[ -n "$RECENT_LOGS" ]]; then
-    LOGS_FOUND=true
-    break
-  fi
+  [[ -z "$RECENT_LOGS" ]] || LOGS_FOUND=true
+  grep -q "SUCCESS" <<<"$RECENT_LOGS" && break
   echo "  Waiting for logs... (attempt $i/6)"
   sleep 5
 done

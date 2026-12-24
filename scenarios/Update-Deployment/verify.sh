@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="prod"
 DEP="gamma-app"
@@ -33,7 +34,7 @@ pass "Container name is correct: $CONTAINER_NAME"
 
 # 4) Check image
 IMAGE=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].image}')
-[[ "$IMAGE" == "$EXPECT_IMAGE" ]] || fail "Expected image '$EXPECT_IMAGE' but found '$IMAGE'."
+ace image "$IMAGE" "$EXPECT_IMAGE" || fail "Expected image '$EXPECT_IMAGE' but found '$IMAGE'."
 pass "Container image is correct: $IMAGE"
 
 # 5) Check if rollout is complete and pods are ready
@@ -52,7 +53,7 @@ POD_CONTAINER_NAME=$(kubectl -n "$NS" get pods -l app="$DEP" -o jsonpath='{.item
 POD_IMAGE=$(kubectl -n "$NS" get pods -l app="$DEP" -o jsonpath='{.items[0].spec.containers[0].image}' 2>/dev/null || echo "")
 
 [[ "$POD_CONTAINER_NAME" == "$EXPECT_CONTAINER_NAME" ]] || fail "Pod container name is '$POD_CONTAINER_NAME', expected '$EXPECT_CONTAINER_NAME'."
-[[ "$POD_IMAGE" == "$EXPECT_IMAGE" ]] || fail "Pod image is '$POD_IMAGE', expected '$EXPECT_IMAGE'."
+ace image "$POD_IMAGE" "$EXPECT_IMAGE" || fail "Pod image is '$POD_IMAGE', expected '$EXPECT_IMAGE'."
 
 pass "Pods are running with correct configuration."
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 # Robust validator for Food Delivery App ingress & services
 # Usage: ./validate-food-delivery.sh
@@ -33,97 +34,28 @@ pass "Namespace and Ingress exist."
 info "Inspecting Ingress..."
 ING_JSONPATH_PREFIX="{.spec}"
 ING_CLASS=$(run_kubectl get ingress "$INGRESS_NAME" -o jsonpath='{.spec.ingressClassName}' 2>/dev/null || echo "")
-ING_HOST=$(run_kubectl get ingress "$INGRESS_NAME" -o jsonpath='{.spec.rules[0].host}' 2>/dev/null || echo "")
-# collect paths
-ING_PATHS_RAW=$(run_kubectl get ingress "$INGRESS_NAME" -o jsonpath='{range .spec.rules[0].http.paths[*]}{.path}{"\n"}{end}' 2>/dev/null || echo "")
-
 info "IngressClassName: ${ING_CLASS:-<empty>}"
-info "Ingress host: ${ING_HOST:-<empty>}"
 if [[ -z "$ING_CLASS" ]]; then
   fail "IngressClassName missing. Expected 'traefik'."
 fi
 if [[ "$ING_CLASS" != "traefik" ]]; then
   fail "IngressClassName must be 'traefik'. Current: '$ING_CLASS'"
 fi
-if [[ -z "$ING_HOST" ]]; then
-  fail "Ingress host missing. Expected '$DOMAIN'."
-fi
-if [[ "$ING_HOST" != "$DOMAIN" ]]; then
-  fail "Ingress host must be '$DOMAIN'. Current: '$ING_HOST'"
-fi
-
-# Normalize paths into array
-mapfile -t ING_PATHS <<< "$(echo "$ING_PATHS_RAW" | sed '/^\s*$/d')"
 EXPECTED_PATHS=("/menu" "/order-details" "/payment" "/track-order")
-MISSING=()
-for p in "${EXPECTED_PATHS[@]}"; do
-  if ! printf '%s\n' "${ING_PATHS[@]}" | grep -x -q -- "$p"; then
-    MISSING+=("$p")
-  fi
-done
-
-if [[ ${#ING_PATHS[@]} -ne ${#EXPECTED_PATHS[@]} ]]; then
-  info "Ingress path count mismatch: found ${#ING_PATHS[@]}, expected ${#EXPECTED_PATHS[@]}."
-  info "Configured paths:"
-  for p in "${ING_PATHS[@]}"; do echo "  - $p"; done
-  if [[ ${#MISSING[@]} -gt 0 ]]; then
-    fail "Missing expected path(s): ${MISSING[*]}"
-  fi
-fi
-
-pass "Ingress host/class/paths validated."
-
-# Helper: resolve backend service name and port for a given path
-get_backend_for_path(){
-  local path="$1"
-  # Try to get service name
-  svc_name=$(run_kubectl get ingress "$INGRESS_NAME" -o jsonpath="{.spec.rules[0].http.paths[?(@.path=='$path')].backend.service.name}" 2>/dev/null || echo "")
-  # Try numeric port
-  svc_port_number=$(run_kubectl get ingress "$INGRESS_NAME" -o jsonpath="{.spec.rules[0].http.paths[?(@.path=='$path')].backend.service.port.number}" 2>/dev/null || echo "")
-  # Try named port
-  svc_port_name=$(run_kubectl get ingress "$INGRESS_NAME" -o jsonpath="{.spec.rules[0].http.paths[?(@.path=='$path')].backend.service.port.name}" 2>/dev/null || echo "")
-
-  if [[ -z "$svc_name" ]]; then
-    echo "::ERROR::no-backend"
-    return
-  fi
-
-  if [[ -n "$svc_port_number" ]]; then
-    echo "${svc_name}:${svc_port_number}"
-    return
-  fi
-
-  if [[ -n "$svc_port_name" ]]; then
-    # Resolve named port to number from svc.spec.ports
-    resolved=$(run_kubectl get svc "$svc_name" -o jsonpath="{range .spec.ports[?(@.name=='$svc_port_name')]}{.port}{end}" 2>/dev/null || echo "")
-    if [[ -z "$resolved" ]]; then
-      echo "::ERROR::port-name-unresolved:$svc_port_name"
-      return
-    fi
-    echo "${svc_name}:${resolved}"
-    return
-  fi
-
-  # If neither number nor name found:
-  echo "::ERROR::no-port"
-}
+# Das Image ist groß: beim ersten Start laden die Pods evtl. noch.
+run_kubectl wait --for=condition=Available deploy --all --timeout=90s >/dev/null 2>&1 \
+  || fail "Not all Pods in '$NAMESPACE' are ready yet: $(run_kubectl get pods --no-headers | grep -v ' 1/1 ' | awk '{print $1" ("$3")"}' | paste -sd' ')"
 
 # 3) Validate backends and service selectors + endpoints
 info "Validating backend services, selectors and endpoints..."
 declare -A EXPECTED_BACKENDS=( ["/menu"]="menu-service:8001" ["/order-details"]="order-service:8002" ["/payment"]="payment-service:8003" ["/track-order"]="tracking-service:8004" )
 
 for p in "${EXPECTED_PATHS[@]}"; do
-  found=$(get_backend_for_path "$p")
-  if [[ "$found" == ::ERROR::* ]]; then
-    fail "Ingress path $p has invalid backend: $found"
-  fi
-
+  found="$(ace route "$NAMESPACE" "$INGRESS_NAME" "$DOMAIN" "$p" | cut -d' ' -f1 || true)"
   expected="${EXPECTED_BACKENDS[$p]}"
-  if [[ "$found" != "$expected" ]]; then
-    info "Warning: backend for $p is '$found' but expected '$expected'. (Script will still attempt HTTP check.)"
-  else
-    info "Backend for $p -> $found (expected)"
-  fi
+  [[ -n "$found" ]] || fail "No rule for host '$DOMAIN' and path $p found in the Ingress."
+  [[ "$found" == "$expected" ]] || fail "Path $p must route to $expected (found: $found)."
+  info "Backend for $p -> $found"
 
   svc_name="${found%%:*}"
   port="${found##*:}"
@@ -191,18 +123,16 @@ for p in "${EXPECTED_PATHS[@]}"; do
 
   # expected content keywords
   case "$p" in
-    /menu) expected_kw="Menu Service" ;;
-    /order-details) expected_kw="Order Service" ;;
-    /payment) expected_kw="Payment Service" ;;
-    /track-order) expected_kw="Tracking Service" ;;
+    /menu) expected_kw='"categories"' ;;
+    /order-details) expected_kw='"placed_at"' ;;
+    /payment) expected_kw='"transaction_id"' ;;
+    /track-order) expected_kw='"driver_name"' ;;
     *) expected_kw="" ;;
   esac
 
   if [[ -n "$expected_kw" ]]; then
     if ! printf '%s' "$body" | grep -q -F "$expected_kw"; then
-      info "WARNING: HTTP 200 but response for $p does not contain expected keyword '$expected_kw'. Response preview:"
-      printf '%s\n' "${body:0:400}"
-      # don't fail — many apps have different messages — just warn
+      fail "HTTP 200, but the response for $p does not come from the expected service (missing $expected_kw)."
     else
       info "$p -> HTTP 200 and contains '$expected_kw'."
     fi
@@ -216,7 +146,7 @@ pass "All endpoints returned HTTP 200 (and content checks where matched)."
 echo
 echo "🎉 Final summary:"
 echo "  Namespace: $NAMESPACE"
-echo "  Ingress: $INGRESS_NAME (class: $ING_CLASS, host: $ING_HOST)"
+echo "  Ingress: $INGRESS_NAME (class: $ING_CLASS, host: $DOMAIN)"
 echo "  Node used for NodePort tests: $NODE_IP:$NODE_PORT"
 echo "  Paths validated: ${EXPECTED_PATHS[*]}"
 echo

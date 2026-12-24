@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NAMESPACE="ecommerce-platform"
 DEPLOYMENT_NAME="ecommerce-frontend-deployment"
@@ -36,25 +37,15 @@ SERVICE_TYPE=$(kubectl -n $NAMESPACE get service $SERVICE_NAME -o jsonpath='{.sp
 SERVICE_PORT=$(kubectl -n $NAMESPACE get service $SERVICE_NAME -o jsonpath='{.spec.ports[0].port}')
 [[ "$SERVICE_PORT" == "8000" ]] || fail "Service must expose port 8000. Current port: $SERVICE_PORT"
 
-# Verify target port is 80
-TARGET_PORT=$(kubectl -n $NAMESPACE get service $SERVICE_NAME -o jsonpath='{.spec.ports[0].targetPort}')
-[[ "$TARGET_PORT" == "80" ]] || fail "Service target port must be 80. Current target port: $TARGET_PORT"
-
-# Verify service selector matches deployment labels
-SERVICE_SELECTOR=$(kubectl -n $NAMESPACE get service $SERVICE_NAME -o jsonpath='{.spec.selector.app}')
-DEPLOYMENT_LABEL=$(kubectl -n $NAMESPACE get deployment $DEPLOYMENT_NAME -o jsonpath='{.spec.template.metadata.labels.app}')
-[[ "$SERVICE_SELECTOR" == "$DEPLOYMENT_LABEL" ]] || fail "Service selector (app=$SERVICE_SELECTOR) must match deployment pod labels (app=$DEPLOYMENT_LABEL)."
-
-# Verify service has endpoints
-ENDPOINTS_COUNT=$(kubectl -n $NAMESPACE get endpoints $SERVICE_NAME -o jsonpath='{.subsets[0].addresses[*].ip}' | wc -w)
-[[ "$ENDPOINTS_COUNT" == "5" ]] || fail "Service should have 5 endpoints (one per pod). Found: $ENDPOINTS_COUNT"
-
-# Additional verification: Check if pods have both required labels
-PODS_WITH_APP_LABEL=$(kubectl -n $NAMESPACE get pods -l app=ecommerce-frontend --no-headers | wc -l)
-[[ "$PODS_WITH_APP_LABEL" == "5" ]] || fail "Should have 5 pods with 'app=ecommerce-frontend' label. Found: $PODS_WITH_APP_LABEL"
-
-PODS_WITH_ROLE_LABEL=$(kubectl -n $NAMESPACE get pods -l role=webfrontend --no-headers | wc -l)
-[[ "$PODS_WITH_ROLE_LABEL" == "5" ]] || fail "Should have 5 pods with 'role=webfrontend' label. Found: $PODS_WITH_ROLE_LABEL"
+# Der Service muss genau die 5 Pods des Deployments auf Port 80 erreichen, egal über welche Labels oder Portnamen.
+EXPECTED="$(ace pods $NAMESPACE deploy/$DEPLOYMENT_NAME | sed 's/$/ 80/' | sort)"
+for _ in $(seq 10); do
+  BACKENDS="$(ace backends $NAMESPACE $SERVICE_NAME || true)"
+  [[ "$BACKENDS" == "$EXPECTED" ]] && break
+  sleep 1
+done
+[[ -n "$BACKENDS" ]] || fail "Service '$SERVICE_NAME' has no endpoints. Its selector must match the pod labels."
+[[ "$BACKENDS" == "$EXPECTED" ]] || fail "Service '$SERVICE_NAME' must route to port 80 of the 5 deployment pods (found: $(echo "$BACKENDS" | tr '\n' ';'))."
 
 # Get NodePort for final output
 NODE_PORT=$(kubectl -n $NAMESPACE get service $SERVICE_NAME -o jsonpath='{.spec.ports[0].nodePort}')

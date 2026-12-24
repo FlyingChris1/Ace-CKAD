@@ -59,6 +59,15 @@ Terminal, Chrome oder Edge) oder im eigenen Fenster mit `start.cmd app` kommen s
 Eine eigene Aufgabe besteht aus einem Ordner in `scenarios/` mit denselben Dateien wie die vorhandenen und einem
 Eintrag in `scenarios/catalog.json`.
 
+### Was der Check bewertet
+
+Es zählt das Ergebnis, nicht der Weg aus der Musterlösung. Gleichwertig sind zum Beispiel `envFrom` und einzelne
+`secretKeyRef`, `command` und `args`, `matchLabels` und `matchExpressions`, Ports per Nummer oder Name und auf mehrere
+Regeln verteilte RBAC-Rechte. Nur was die Aufgabe ausdrücklich vorgibt (Namen, Images, Werte, ein bestimmter Weg), muss
+genau so vorhanden sein. Zu weit gefasste Rechte oder NetworkPolicies gelten als falsch.
+
+Die gemeinsame Auswertung steht in `scenarios/_lib/`. Nach Änderungen an den Aufgaben `start.cmd` erneut ausführen.
+
 ### Änderungen an den Originalaufgaben
 
 Stand der Vorlage: Commit `1352a12`. Einige Aufgaben waren dort fehlerhaft oder liefen lokal nicht:
@@ -71,6 +80,9 @@ Stand der Vorlage: Commit `1352a12`. Einige Aufgaben waren dort fehlerhaft oder 
 | `docker-build-image` | Mindestgröße des Image-Archivs 10 statt 50 MB, weil Docker heute komprimiert exportiert. |
 | `Ingress-Route-api-video`, `fix-Ingress-paths` | Traefik-Chart auf eine feste Version gesetzt, Zugriff über NodePort. |
 | `tls-ingress`, `configure-ingress-node-app-terminal` | Das Setup wartet, bis MetalLB bereit ist. |
+| `cron-postgrep` | Der Befehl im Aufgabentext hatte keine Anführungszeichen um das Skript und gab so nur eine Leerzeile aus. |
+| `podman-build`, `delta-ray-cj` | Der Check ergänzt fehlende Teile der Lösung nicht mehr selbst. |
+| `fix-deployment-with-quota` | Alle 3 Replicas müssen laufen, vorher reichte eine. |
 | `complex-pod-communication`, `Blue-Green` | Kleine Korrekturen an Ausgabe und Text. |
 
 ### Testen
@@ -78,6 +90,7 @@ Stand der Vorlage: Commit `1352a12`. Einige Aufgaben waren dort fehlerhaft oder 
 ```powershell
 node tests/run.mjs                # alle Aufgaben
 node tests/run.mjs Blue-Green     # einzelne
+node tests/run.mjs --variants     # andere richtige und bewusst falsche Lösungen
 ```
 
 Für jede Aufgabe gilt: Ohne Lösung muss der Check scheitern, mit der Musterlösung muss er bestehen. Der Lauf setzt

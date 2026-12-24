@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="default"
 DEP="api-server"
@@ -20,7 +21,7 @@ fi
 
 # 3) Image should be nginx:1.26.0
 IMG="$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].image}')"
-[[ "$IMG" == "$EXPECT_IMAGE" ]] || fail "Expected image '$EXPECT_IMAGE' but found '$IMG'."
+ace image "$IMG" "$EXPECT_IMAGE" || fail "Expected image '$EXPECT_IMAGE' but found '$IMG'."
 
 # 4) Replicas should be 5 and rollout should be Ready
 REPLICAS="$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.replicas}')"

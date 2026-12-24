@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="batch"
 CJ="data-pipeline"
@@ -13,7 +14,7 @@ kubectl -n "$NS" get cronjob "$CJ" >/dev/null 2>&1 || fail "CronJob '$CJ' not fo
 
 # 1) CronJob Spec checks
 SCHED=$(kubectl -n "$NS" get cj "$CJ" -o jsonpath='{.spec.schedule}')
-[[ "$SCHED" == "*/10 * * * *" ]] || fail "Schedule must be '*/10 * * * *' (found: $SCHED)."
+ace cron "$SCHED" "*/10 * * * *" || fail "Schedule must be '*/10 * * * *' (found: $SCHED)."
 
 CONC=$(kubectl -n "$NS" get cj "$CJ" -o jsonpath='{.spec.concurrencyPolicy}')
 [[ "$CONC" == "Forbid" ]] || fail "concurrencyPolicy must be Forbid."
@@ -42,10 +43,11 @@ ADL=$(kubectl -n "$NS" get cj "$CJ" -o jsonpath='{.spec.jobTemplate.spec.activeD
 
 # 3) Pod template checks
 IMG=$(kubectl -n "$NS" get cj "$CJ" -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].image}')
-[[ "$IMG" == "busybox" ]] || fail "Container image must be 'busybox' (found: $IMG)."
+ace image "$IMG" busybox || fail "Container image must be 'busybox' (found: $IMG)."
 
-CMD=$(kubectl -n "$NS" get cj "$CJ" -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].command}')
-echo "$CMD" | grep -q "Running Data Job" || fail "Command must echo 'Running Data Job'."
+OUT="$(ace trace "$NS" "cj/$CJ" || true)"
+[ "$OUT" = $'Running Data Job\nSLEEP 40' ] || fail "The command must print 'Running Data Job' and then sleep 40 seconds. It actually does:
+  ${OUT//$'\n'/$'\n'  }"
 
 RESTART=$(kubectl -n "$NS" get cj "$CJ" -o jsonpath='{.spec.jobTemplate.spec.template.spec.restartPolicy}')
 [[ "$RESTART" == "Never" ]] || fail "Pod restartPolicy must be 'Never' (found: $RESTART)."
