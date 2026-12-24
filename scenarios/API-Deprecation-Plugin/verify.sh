@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="viper"
 DEP="web-app"
@@ -26,20 +27,14 @@ pass "Manifest file exists at $MANIFEST"
 # 2) The file ON DISK must be the fixed one — not just applied from a
 #    separate copy. This is checked independently of the live Deployment,
 #    so getting this step right matters even if your deployment already works.
-if grep -q "apps/v1beta" "$MANIFEST" 2>/dev/null || grep -q "extensions/v1beta1" "$MANIFEST" 2>/dev/null; then
-  fail "The manifest at $MANIFEST still contains a deprecated apiVersion. If your Deployment is already running, you likely applied a separately-converted file — the task requires overwriting $MANIFEST itself with the fixed version."
-fi
-pass "No deprecated API versions found in the manifest file"
-
-if grep -q "rollbackTo" "$MANIFEST" 2>/dev/null; then
-  fail "The manifest at $MANIFEST still contains 'rollbackTo', a field removed in apps/v1. Re-run kubectl-convert and make sure you save its output back over $MANIFEST."
-fi
-pass "No leftover deprecated fields (rollbackTo) found in the manifest file"
-
-if ! grep -q "apiVersion: apps/v1$" "$MANIFEST" 2>/dev/null; then
-  fail "Manifest should use 'apiVersion: apps/v1' for the Deployment."
-fi
+# Datei auswerten statt durchsuchen: Kommentare, Anführungszeichen oder JSON sind egal.
+DOC="$(ace manifest "$MANIFEST" Deployment "$DEP")" || fail "The manifest at $MANIFEST is not valid or contains no Deployment '$DEP'."
+API="$(jq -r .apiVersion <<<"$DOC")"
+[[ "$API" == "apps/v1" ]] || fail "The Deployment in $MANIFEST uses apiVersion '$API', expected 'apps/v1'. If your Deployment is already running, you likely applied a separately-converted file: the task requires overwriting $MANIFEST itself."
 pass "Manifest file uses apiVersion: apps/v1"
+jq -e '.spec | has("rollbackTo") | not' <<<"$DOC" >/dev/null || fail "The manifest at $MANIFEST still contains 'rollbackTo', a field removed in apps/v1."
+jq -e '.spec.selector' <<<"$DOC" >/dev/null || fail "The manifest at $MANIFEST has no 'selector', which apps/v1 requires."
+pass "Manifest file has a selector and no leftover deprecated fields"
 
 # 3) Namespace exists
 kubectl get namespace "$NS" >/dev/null 2>&1 || fail "Namespace '$NS' not found. Did you create it?"
@@ -51,7 +46,7 @@ pass "Deployment '$DEP' exists in namespace '$NS'"
 
 # 5) Correct image
 ACTUAL_IMAGE=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].image}')
-[[ "$ACTUAL_IMAGE" == "$EXPECTED_IMAGE" ]] || fail "Expected image '$EXPECTED_IMAGE' but found '$ACTUAL_IMAGE'"
+ace image "$ACTUAL_IMAGE" "$EXPECTED_IMAGE" || fail "Expected image '$EXPECTED_IMAGE' but found '$ACTUAL_IMAGE'"
 pass "Deployment uses correct image: $EXPECTED_IMAGE"
 
 # 6) Correct replica count

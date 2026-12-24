@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="netpol-demo8"
 NP="allow-frontend-and-admin"
@@ -18,34 +19,20 @@ pass "Pods are present and Ready."
 kubectl -n "$NS" get networkpolicy "$NP" >/dev/null 2>&1 || fail "NetworkPolicy '$NP' not found in '$NS'."
 
 # Structural checks
-PT="$(kubectl -n "$NS" get networkpolicy "$NP" -o jsonpath='{.spec.policyTypes[*]}')"
-echo "$PT" | grep -qw "Ingress" || fail "policyTypes must include Ingress."
-
-# Target selection should match the app=multi-port pod
-SEL="$(kubectl -n "$NS" get networkpolicy "$NP" -o jsonpath='{.spec.podSelector.matchLabels.app}')"
-[ "$SEL" = "multi-port" ] || fail "podSelector should target label app=multi-port. Found: app='$SEL'"
-
-# Expect two distinct ingress rules
-ING_COUNT="$(kubectl -n "$NS" get networkpolicy "$NP" -o jsonpath='{.spec.ingress[*]}' | wc -w | tr -d ' ')"
-[ "$ING_COUNT" -ge 1 ] || fail "Expected ingress rules defined."
-
-# Use more robust checks with jsonpath instead of grep
-# Check for port 80 rule
-PORT_80_EXISTS="$(kubectl -n "$NS" get networkpolicy "$NP" -o jsonpath='{.spec.ingress[*].ports[?(@.port==80)]}')"
-[ -n "$PORT_80_EXISTS" ] || fail "Expected port 80 in ingress rules."
-
-# Check for port 443 rule  
-PORT_443_EXISTS="$(kubectl -n "$NS" get networkpolicy "$NP" -o jsonpath='{.spec.ingress[*].ports[?(@.port==443)]}')"
-[ -n "$PORT_443_EXISTS" ] || fail "Expected port 443 in ingress rules."
-
-# Check for frontend role selector (more flexible approach)
-FRONTEND_RULE="$(kubectl -n "$NS" get networkpolicy "$NP" -o jsonpath='{.spec.ingress[*].from[*].podSelector.matchLabels.role}' | tr ' ' '\n' | grep -c '^frontend$' || echo 0)"
-[ "$FRONTEND_RULE" -gt 0 ] || fail "Expected from pods with role=frontend."
-
-# Check for admin role selector
-ADMIN_RULE="$(kubectl -n "$NS" get networkpolicy "$NP" -o jsonpath='{.spec.ingress[*].from[*].podSelector.matchLabels.role}' | tr ' ' '\n' | grep -c '^admin$' || echo 0)"
-[ "$ADMIN_RULE" -gt 0 ] || fail "Expected from pods with role=admin."
-
+# Die Policy wird für einzelne Verbindungen ausgewertet. matchLabels, matchExpressions,
+# getrennte oder zusammengefasste Regeln und benannte Ports sind damit gleichwertig.
+ace netpol "$NS" "$NP" <<'CASES' || exit 1
++ sel app=multi-port # podSelector must select the target Pod (app=multi-port)
+- sel role=frontend # podSelector must select only the intended target
++ in app=multi-port ./role=frontend TCP/80 # role=frontend must be allowed on TCP/80
++ in app=multi-port ./role=admin TCP/443 # role=admin must be allowed on TCP/443
+- in app=multi-port ./role=admin TCP/80 # TCP/80 is only for role=frontend
+- in app=multi-port ./role=frontend TCP/443 # TCP/443 is only for role=admin
+- in app=multi-port ./_ TCP/80 # Other sources must be denied
+- in app=multi-port ./_ TCP/443 # Other sources must be denied
+- in app=multi-port other-namespace/role=frontend TCP/80 # role=frontend is only allowed from the same namespace
+- in app=multi-port other-namespace/role=admin TCP/443 # role=admin is only allowed from the same namespace
+CASES
 pass "NetworkPolicy structure looks correct."
 
 # Functional checks

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Verifier: RBAC — ClusterRole Node Reader + SA attached to Deployment (aggregation-aware)
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="monitoring"
 SA="node-inspector-sa"
@@ -25,23 +26,8 @@ pass "ServiceAccount '$SA' exists in '$NS'."
 # 3) ClusterRole exists
 kubectl get clusterrole "$CR" >/dev/null 2>&1 || fail "ClusterRole '$CR' not found."
 
-CR_YAML="$(kubectl get clusterrole "$CR" -o yaml)"
-HAS_RULES=$(echo "$CR_YAML" | awk '/^rules:/ {print "yes"; exit}')
-HAS_AGG=$(echo "$CR_YAML"   | awk '/^aggregationRule:/ {print "yes"; exit}')
-
-if [ "${HAS_RULES:-}" = "yes" ]; then
-  # Static rule checks (explicit rules present)
-  echo "$CR_YAML" | grep -qE '^\s*-\s*""\s*$'    || { echo "$CR_YAML"; fail 'ClusterRole must target core API group (apiGroups: [""]).'; }
-  echo "$CR_YAML" | grep -qE '^\s*-\s*nodes\s*$' || { echo "$CR_YAML"; fail "ClusterRole must include resource 'nodes'."; }
-  echo "$CR_YAML" | grep -qE '^\s*-\s*get\s*$'   || { echo "$CR_YAML"; fail "ClusterRole is missing verb 'get'."; }
-  echo "$CR_YAML" | grep -qE '^\s*-\s*list\s*$'  || { echo "$CR_YAML"; fail "ClusterRole is missing verb 'list'."; }
-  pass "ClusterRole '$CR' has correct explicit rules (core group, resource nodes, verbs get,list)."
-elif [ "${HAS_AGG:-}" = "yes" ]; then
-  echo "ℹ️ ClusterRole '$CR' uses aggregationRule; skipping static rule checks and validating via effective permissions."
-else
-  echo "$CR_YAML"
-  fail "ClusterRole '$CR' has no explicit rules and no aggregationRule."
-fi
+WHY="$(ace rbac - "$CR" core/nodes:get,list only core/nodes:watch)" || fail "ClusterRole '$CR' must grant read-only access to nodes ($WHY)."
+pass "ClusterRole '$CR' grants read-only access to nodes."
 
 # 4) ClusterRoleBinding correctness (don’t assume subjects[0])
 kubectl get clusterrolebinding "$CRB" >/dev/null 2>&1 || fail "ClusterRoleBinding '$CRB' not found."
@@ -64,6 +50,7 @@ DEPLOY_SA=$(kubectl -n "$NS" get deploy "$DEPLOY" -o jsonpath='{.spec.template.s
 pass "Deployment '$DEPLOY' uses serviceAccountName='$SA'."
 
 # 6) Pod (best-effort)
+kubectl -n "$NS" rollout status "deploy/$DEPLOY" --timeout=60s >/dev/null 2>&1 || fail "Deployment '$DEPLOY' is not ready."
 POD_NAME=$(kubectl -n "$NS" get pods -l "$LABEL" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
 if [ -n "${POD_NAME:-}" ]; then
   POD_SA=$(kubectl -n "$NS" get pod "$POD_NAME" -o jsonpath='{.spec.serviceAccountName}')

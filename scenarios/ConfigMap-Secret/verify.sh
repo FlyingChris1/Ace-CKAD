@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="apps"
 CM="app-config"
@@ -33,6 +34,12 @@ pass "Secret '$SK' has api.key with correct value."
 kubectl get pod "$POD" -n "$NS" >/dev/null 2>&1 || fail "Pod '$POD' not found in '$NS'."
 kubectl wait --for=condition=Ready pod/"$POD" -n "$NS" --timeout=120s >/dev/null 2>&1 || fail "Pod '$POD' did not reach Ready."
 pass "Pod '$POD' is Ready."
+
+ace image "$(kubectl get pod "$POD" -n "$NS" -o jsonpath='{.spec.containers[0].image}')" busybox:1.36 || fail "Pod image must be 'busybox:1.36'."
+SRC="$(env_source "$NS" "pod/$POD" DATABASE_URL)"
+[ "$SRC" = "configmap/$CM:database.url" ] || fail "DATABASE_URL must come from ConfigMap '$CM' key 'database.url' (found: ${SRC:-not set})."
+SRC="$(env_source "$NS" "pod/$POD" API_KEY)"
+[ "$SRC" = "secret/$SK:api.key" ] || fail "API_KEY must come from Secret '$SK' key 'api.key' (found: ${SRC:-not set})."
 
 # Verify env vars are present inside the running container
 DB_ENV="$(kubectl exec -n "$NS" "$POD" -- sh -c 'echo -n "$DATABASE_URL"')"

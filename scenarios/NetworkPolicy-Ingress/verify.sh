@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 NS="netpol-demo6"
 NP="internal-only"
 pass(){ echo "✅ $1"; }
@@ -17,17 +18,16 @@ pass "Prerequisite pods are Ready."
 kubectl -n "$NS" get networkpolicy "$NP" >/dev/null 2>&1 || fail "NetworkPolicy '$NP' not found in '$NS'."
 
 # 2) Structural checks (matches all pods, ingress only, from same-namespace pods)
-POLICY_TYPES="$(kubectl -n "$NS" get networkpolicy "$NP" -o jsonpath='{.spec.policyTypes[*]}')"
-echo "$POLICY_TYPES" | grep -qw "Ingress" || fail "policyTypes must include 'Ingress'."
-
-# podSelector must be empty {} to select all pods
-SEL_KEYS="$(kubectl -n "$NS" get networkpolicy "$NP" -o jsonpath='{.spec.podSelector}')"
-[ "$SEL_KEYS" = "map[]" ] || [ "$SEL_KEYS" = "{}" ] || fail "spec.podSelector should select all pods ({}). Found: $SEL_KEYS"
-
-# Ingress.from should include a same-namespace podSelector
-# Fixed: Use \n instead of literal newline in jsonpath
-FROM_BLOCKS="$(kubectl -n "$NS" get networkpolicy "$NP" -o jsonpath='{range .spec.ingress[*].from[*]}{.podSelector}{"\n"}{end}')"
-echo "$FROM_BLOCKS" | grep -q "map\[\]" || echo "$FROM_BLOCKS" | grep -q "{}" || fail "ingress.from must include a same-namespace podSelector ({})."
+# Die Policy wird für einzelne Verbindungen ausgewertet. matchLabels, matchExpressions,
+# getrennte oder zusammengefasste Regeln und benannte Ports sind damit gleichwertig.
+ace netpol "$NS" "$NP" <<'CASES' || exit 1
++ sel any=label # spec.podSelector must select all Pods in the namespace ({})
++ sel _ # spec.podSelector must select all Pods in the namespace ({})
++ in app=x ./any=label TCP/80 # Any Pod in the same namespace must be allowed
++ in app=x ./_ UDP/5353 # Any Pod in the same namespace must be allowed on every port
+- in app=x other-namespace/any=label TCP/80 # Pods from other namespaces must be denied
++ out app=x other-namespace/_ TCP/443 # policyTypes must be [Ingress] only, egress must stay unrestricted
+CASES
 pass "NetworkPolicy structure looks correct."
 
 # 3) Functional checks
@@ -36,11 +36,17 @@ POD_B_IP="$(kubectl -n "$NS" get pod pod-b -o jsonpath='{.status.podIP}')"
 [ -n "$POD_B_IP" ] || fail "Could not resolve pod-b IP."
 
 # Same-namespace test client
+OTHER_NS="netpol-otherns"
+cleanup(){
+  kubectl -n "$NS" delete pod np-same --force --grace-period=0 >/dev/null 2>&1 || true
+  kubectl -n "$OTHER_NS" delete pod np-other --force --grace-period=0 >/dev/null 2>&1 || true
+  kubectl delete ns "$OTHER_NS" --timeout=40s >/dev/null 2>&1 || true
+}
+trap cleanup EXIT   # auch wenn der Check scheitert
 kubectl -n "$NS" run np-same --image=busybox:1.36 --restart=Never --command -- sh -c "sleep 3600" >/dev/null 2>&1 || true
 kubectl -n "$NS" wait --for=condition=Ready pod/np-same --timeout=60s >/dev/null 2>&1 || fail "np-same pod not Ready."
 
 # Cross-namespace test client
-OTHER_NS="netpol-otherns"
 kubectl get ns "$OTHER_NS" >/dev/null 2>&1 || kubectl create namespace "$OTHER_NS" >/dev/null 2>&1
 kubectl -n "$OTHER_NS" run np-other --image=busybox:1.36 --restart=Never --command -- sh -c "sleep 3600" >/dev/null 2>&1 || true
 kubectl -n "$OTHER_NS" wait --for=condition=Ready pod/np-other --timeout=60s >/dev/null 2>&1 || fail "np-other pod not Ready."
@@ -67,8 +73,5 @@ else
 fi
 
 # Cleanup temporary test clients (keep target pods and policy)
-kubectl -n "$NS" delete pod np-same --force --grace-period=0 >/dev/null 2>&1 || true
-kubectl -n "$OTHER_NS" delete pod np-other --force --grace-period=0 >/dev/null 2>&1 || true
-kubectl delete ns "$OTHER_NS" >/dev/null 2>&1 || true
 
 echo "✅ Verification successful! NetworkPolicy '$NP' enforces internal-only ingress in '$NS'."

@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="galaxy"
 DEP="warp-core"
@@ -18,6 +19,11 @@ kubectl -n "$NS" get deploy "$DEP" >/dev/null 2>&1 || fail "Deployment '$DEP' no
 pass "Deployment '$DEP' exists in namespace '$NS'"
 
 # 2) Check readinessProbe configuration
+# Ein benannter Port (z. B. "http") ist genauso gut wie die Nummer.
+port_number(){
+  kubectl -n "$NS" get deploy "$DEP" -o json | jq -r --arg p "$1" '([.spec.template.spec.containers[0].ports[]? | select(.name == $p) | .containerPort][0] // $p) | tostring'
+}
+
 echo "🔍 Checking readinessProbe configuration..."
 
 READINESS_PATH=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.path}')
@@ -25,6 +31,7 @@ READINESS_PORT=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template
 READINESS_INITIAL=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.initialDelaySeconds}')
 READINESS_PERIOD=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.periodSeconds}')
 
+READINESS_PORT=$(port_number "$READINESS_PORT")
 [[ -n "$READINESS_PATH" ]] || fail "readinessProbe is not configured."
 [[ "$READINESS_PATH" == "/readyz" ]] || fail "readinessProbe path must be '/readyz' (found '$READINESS_PATH')."
 [[ "$READINESS_PORT" == "80" ]] || fail "readinessProbe port must be 80 (found '$READINESS_PORT')."
@@ -41,6 +48,7 @@ LIVENESS_INITIAL=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.templa
 LIVENESS_PERIOD=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.periodSeconds}')
 LIVENESS_FAILURE=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].livenessProbe.failureThreshold}')
 
+LIVENESS_PORT=$(port_number "$LIVENESS_PORT")
 [[ -n "$LIVENESS_PATH" ]] || fail "livenessProbe is not configured."
 [[ "$LIVENESS_PATH" == "/helathz" ]] || fail "livenessProbe path must be '/helathz' (found '$LIVENESS_PATH')."
 [[ "$LIVENESS_PORT" == "80" ]] || fail "livenessProbe port must be 80 (found '$LIVENESS_PORT')."
@@ -52,6 +60,7 @@ pass "livenessProbe configured correctly: path=/helathz, port=80, initialDelay=5
 # 4) Check deployment status
 echo "⏳ Checking deployment and pod status..."
 
+kubectl -n "$NS" rollout status "deploy/$DEP" --timeout=60s >/dev/null 2>&1 || fail "Deployment did not finish its rollout. Check whether the probes succeed."
 READY_REPLICAS=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.status.readyReplicas}')
 DESIRED_REPLICAS=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.replicas}')
 

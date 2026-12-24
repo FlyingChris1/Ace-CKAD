@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 ns="netpol-demo1"
 np="allow-frontend"
@@ -21,33 +22,17 @@ kubectl get netpol "$np" -n "$ns" >/dev/null 2>&1 || fail "NetworkPolicy '$np' n
 ok "NetworkPolicy '$np' exists"
 
 # Spec checks with jq
-spec="$(kubectl get netpol "$np" -n "$ns" -o json)"
-
-# policyTypes includes Ingress
-echo "$spec" | jq -e '.spec.policyTypes|index("Ingress")' >/dev/null || fail "policyTypes must include 'Ingress'"
-ok "policyTypes includes Ingress"
-
-# podSelector -> app=backend
-app_sel="$(echo "$spec" | jq -r '.spec.podSelector.matchLabels.app // empty')"
-[[ "$app_sel" == "backend" ]] || fail "podSelector must match app=backend"
-ok "podSelector matches app=backend"
-
-# ingress rule exists
-ing_len="$(echo "$spec" | jq '.spec.ingress|length')" || true
-[[ "${ing_len:-0}" -ge 1 ]] || fail "At least one ingress rule is required"
-ok "ingress rule found"
-
-# rule allowing from pods with role=frontend on TCP/80
-match_rule=$(echo "$spec" | jq -e '.spec.ingress[] |
-  select(
-    ((.from[]?.podSelector.matchLabels.role // "") == "frontend")
-    and (.ports[]? | (.protocol=="TCP" and (.port==80 or .port=="80")))
-  )')
-
-if [[ -z "$match_rule" ]]; then
-  fail "No ingress rule found allowing from pods with role=frontend on TCP/80"
-else
-  ok "Ingress allows role=frontend on TCP/80"
-fi
-
+# Die Policy wird für einzelne Verbindungen ausgewertet. matchLabels, matchExpressions,
+# getrennte oder zusammengefasste Regeln und benannte Ports sind damit gleichwertig.
+ace netpol "$ns" "$np" <<'CASES' || exit 1
++ sel app=backend # podSelector must select the backend Pod (app=backend)
+- sel role=frontend # podSelector must select only the backend Pod, not the frontend Pod
++ in app=backend ./role=frontend TCP/80 # Pods labeled role=frontend must be allowed on TCP/80
+- in app=backend ./role=other TCP/80 # Only Pods labeled role=frontend may reach the backend
+- in app=backend ./_ TCP/80 # Pods without the label role=frontend must not reach the backend
+- in app=backend ./role=frontend TCP/8080 # Only TCP port 80 may be open
+- in app=backend ./role=frontend UDP/80 # Only TCP may be allowed on port 80, not UDP
++ out app=backend ./role=other TCP/443 # policyTypes must be [Ingress] only, egress must stay unrestricted
+CASES
+ok "Policy allows exactly role=frontend on TCP/80 to app=backend"
 echo "✅ Verification successful!"

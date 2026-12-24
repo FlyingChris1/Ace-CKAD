@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="default"
 CM="html-config"
@@ -25,18 +26,17 @@ ERR=$(echo "$DATA" | jq -r '.data["error.html"] // empty')
 # 2) Pod exists and uses correct image
 kubectl -n "$NS" get pod "$POD" >/dev/null 2>&1 || fail "Pod '$POD' not found in namespace '$NS'."
 PIMG=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.spec.containers[0].image}')
-[[ "$PIMG" == "$IMG" ]] || fail "Pod image must be '$IMG' (found '$PIMG')."
+ace image "$PIMG" "$IMG" || fail "Pod image must be '$IMG' (found '$PIMG')."
 
 # 3) Pod Ready
 kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=90s >/dev/null 2>&1 || \
   fail "Pod '$POD' did not become Ready."
 
 # 4) Volume mount points to ConfigMap at correct path
-JSON=$(kubectl -n "$NS" get pod "$POD" -o json)
-MOUNT_NAME=$(echo "$JSON" | jq -r ".spec.containers[0].volumeMounts[]? | select(.mountPath==\"$HTML_DIR\") | .name" | head -n1)
-[[ -n "$MOUNT_NAME" ]] || fail "No volumeMount at $HTML_DIR found."
-SRC_CM=$(echo "$JSON" | jq -r --arg n "$MOUNT_NAME" '.spec.volumes[]? | select(.name==$n) | .configMap.name // empty')
-[[ "$SRC_CM" == "$CM" ]] || fail "Mounted volume '$MOUNT_NAME' must reference ConfigMap '$CM'."
+for FILE in index.html error.html; do
+  SRC="$(ace file "$NS" "pod/$POD" "$HTML_DIR/$FILE" || true)"
+  [[ "$SRC" == "configmap/$CM:"* ]] || fail "$HTML_DIR/$FILE must be mounted from ConfigMap '$CM' (found: ${SRC:-no matching volume})."
+done
 
 # 5) Files exist in container with correct contents
 IDX_IN=$(kubectl -n "$NS" exec "$POD" -- sh -c "cat $HTML_DIR/index.html" || true)

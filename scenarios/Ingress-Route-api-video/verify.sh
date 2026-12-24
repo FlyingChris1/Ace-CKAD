@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 # -----------------------------------------
 # VERIFY SCRIPT — app-ingress (streams.local)
@@ -38,38 +39,20 @@ pass "Ingress '${ING}' exists."
 # -----------------------------------------
 # Host validation
 # -----------------------------------------
-FOUND_HOST=$(kubectl -n "$NS" get ingress "$ING" -o json | jq -r '.spec.rules[0].host // empty')
-[[ "$FOUND_HOST" == "$HOST" ]] || fail "Expected host '${HOST}' but found '${FOUND_HOST:-<none>}'."
-pass "Host '${HOST}' found in Ingress rules."
+CLASS=$(kubectl -n "$NS" get ingress "$ING" -o json | jq -r '.spec.ingressClassName // .metadata.annotations["kubernetes.io/ingress.class"] // empty')
+[[ "$CLASS" == "traefik" ]] || fail "Ingress must use the 'traefik' Ingress class (found: ${CLASS:-<none>})."
 
-# -----------------------------------------
-# Load JSON for deeper checks
-# -----------------------------------------
-JSON=$(kubectl -n "$NS" get ingress "$ING" -o json)
-
-# -----------------------------------------
-# Path validation function
-# -----------------------------------------
+# Mehrere Regeln für denselben Host und Ports per Name sind gleichwertig.
 check_path() {
   local path="$1"
   local svc="$2"
   local port="$3"
 
-  local entry
-  entry=$(echo "$JSON" | jq -r --arg p "$path" '.spec.rules[].http.paths[] | select(.path == $p)')
-  [[ -n "$entry" ]] || fail "Path '${path}' not found in Ingress rules."
-
-  local ptype
-  ptype=$(echo "$entry" | jq -r '.pathType')
+  local backend ptype _
+  read -r backend ptype _ <<<"$(ace route "$NS" "$ING" "$HOST" "$path" || true)" || true
+  [[ -n "$backend" ]] || fail "No rule for ${HOST}${path} found in the Ingress."
+  [[ "$backend" == "$svc:$port" ]] || fail "Path '${path}' must route to '${svc}:${port}' (found: ${backend})."
   [[ "$ptype" == "Prefix" ]] || fail "Path '${path}' must have pathType 'Prefix' (found: ${ptype})."
-
-  local svc_name svc_port
-  svc_name=$(echo "$entry" | jq -r '.backend.service.name // empty')
-  svc_port=$(echo "$entry" | jq -r '.backend.service.port.number // empty')
-
-  [[ "$svc_name" == "$svc" && "$svc_port" == "$port" ]] || \
-    fail "Path '${path}' must route to '${svc}:${port}' (found: ${svc_name}:${svc_port})."
-
   pass "Path '${path}' correctly routes to '${svc}:${port}' with pathType='Prefix'."
 }
 
@@ -84,8 +67,8 @@ check_path "/video" "video-service" "80"
 # -----------------------------------------
 info "Testing live HTTP responses through Traefik (NodePort ${NODEPORT})..."
 
-API_RESPONSE=$(curl -s --max-time 5 "http://${HOST}:${NODEPORT}/api" || true)
-VIDEO_RESPONSE=$(curl -s --max-time 5 "http://${HOST}:${NODEPORT}/video" || true)
+API_RESPONSE=$(curl -sf --retry 5 --retry-delay 1 --retry-all-errors --max-time 5 "http://${HOST}:${NODEPORT}/api" || true)
+VIDEO_RESPONSE=$(curl -sf --retry 5 --retry-delay 1 --retry-all-errors --max-time 5 "http://${HOST}:${NODEPORT}/video" || true)
 
 if [[ "$API_RESPONSE" == *"hello-from-api"* ]]; then
   pass "API path '/api' responded correctly with 'hello-from-api'."

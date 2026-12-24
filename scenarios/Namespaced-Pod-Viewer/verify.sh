@@ -1,6 +1,7 @@
 #!/bin/bash
 # Verifier: RBAC — Namespaced Pod Viewer (final robust)
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="dev-team-1"
 SA="pod-viewer-sa"
@@ -30,12 +31,7 @@ pass "ServiceAccount '$SA' exists in '$NS'."
 kubectl -n "$NS" get role "$ROLE" >/dev/null 2>&1 || fail "Role '$ROLE' not found in '$NS'."
 
 # 3a–c) Role rules (match YAML list items directly)
-ROLE_YAML="$(kubectl -n "$NS" get role "$ROLE" -o yaml)"
-echo "$ROLE_YAML" | grep -qE '^\s*-\s*""\s*$'    || { echo "$ROLE_YAML"; fail 'Role must target core API group (apiGroups: [""]).'; }
-echo "$ROLE_YAML" | grep -qE '^\s*-\s*pods\s*$'  || { echo "$ROLE_YAML"; fail "Role must include resource 'pods'."; }
-echo "$ROLE_YAML" | grep -qE '^\s*-\s*get\s*$'   || { echo "$ROLE_YAML"; fail "Role is missing verb 'get'."; }
-echo "$ROLE_YAML" | grep -qE '^\s*-\s*list\s*$'  || { echo "$ROLE_YAML"; fail "Role is missing verb 'list'."; }
-echo "$ROLE_YAML" | grep -qE '^\s*-\s*watch\s*$' || { echo "$ROLE_YAML"; fail "Role is missing verb 'watch'."; }
+WHY="$(ace rbac "$NS" "$ROLE" core/pods:get,list,watch only)" || fail "Role '$ROLE' must grant read-only access to pods ($WHY)."
 pass "Role '$ROLE' has correct rules."
 
 # 4) RoleBinding correctness

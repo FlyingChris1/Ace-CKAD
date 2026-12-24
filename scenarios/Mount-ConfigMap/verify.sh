@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="apps"
 DEP="app-workload"
@@ -36,11 +37,11 @@ else
 fi
 
 # 3) Volume mount of ConfigMap at /etc/appconfig
-MOUNT=$(kubectl -n "$NS" get deploy "$DEP" -o json | jq -r '.spec.template.spec.containers[0].volumeMounts[]? | select(.mountPath=="/etc/appconfig") | .name' | head -n1)
-[[ -n "$MOUNT" ]] || fail "Container must mount ConfigMap at /etc/appconfig."
-VOL_CM=$(kubectl -n "$NS" get deploy "$DEP" -o json | jq -r --arg v "$MOUNT" '.spec.template.spec.volumes[]? | select(.name==$v) | .configMap.name')
-[[ "$VOL_CM" == "$CM" ]] || fail "Mounted volume must reference ConfigMap '$CM' (found '$VOL_CM')."
-pass "ConfigMap '$CM' is correctly mounted at /etc/appconfig via volume '$MOUNT'"
+for KEY in APP_MODE APP_PORT; do
+  SRC="$(ace file "$NS" "deploy/$DEP" "/etc/appconfig/$KEY" || true)"
+  [[ "$SRC" == "configmap/$CM:$KEY" ]] || fail "/etc/appconfig/$KEY must be mounted from ConfigMap '$CM' (found: ${SRC:-no matching volume})."
+done
+pass "ConfigMap '$CM' is correctly mounted at /etc/appconfig"
 
 # 4) Readiness probe checks file contents via exec
 PROBE_CMD=$(kubectl -n "$NS" get deploy "$DEP" -o json | jq -r '.spec.template.spec.containers[0].readinessProbe.exec.command[]?' | tr '\n' ' ')

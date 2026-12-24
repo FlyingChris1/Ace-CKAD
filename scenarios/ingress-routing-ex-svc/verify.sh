@@ -22,7 +22,7 @@ pass "Service type is ExternalName."
 
 # 3) Check if externalName is set correctly
 EXTERNAL_NAME=$(kubectl -n "$NS" get svc "$SERVICE_NAME" -o jsonpath='{.spec.externalName}')
-[[ "$EXTERNAL_NAME" == "$EXPECTED_EXTERNAL_NAME" ]] || fail "Service externalName should be '$EXPECTED_EXTERNAL_NAME', but found '$EXTERNAL_NAME'."
+[[ "${EXTERNAL_NAME%.}" == "$EXPECTED_EXTERNAL_NAME" ]] || fail "Service externalName should be '$EXPECTED_EXTERNAL_NAME', but found '$EXTERNAL_NAME'."
 pass "Service externalName is correctly set to '$EXPECTED_EXTERNAL_NAME'."
 
 # 4) Check if Ingress exists and points to the Service
@@ -46,7 +46,7 @@ else
 fi
 
 # Try to access the Ingress endpoint with timeout
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "${INGRESS_URL}get" 2>/dev/null || echo "000")
+HTTP_CODE=$(curl -s --retry 3 --retry-delay 2 -o /dev/null -w "%{http_code}" --max-time 10 "${INGRESS_URL}get" 2>/dev/null || echo "000")
 
 if [[ "$HTTP_CODE" == "200" ]]; then
   pass "Ingress endpoint returns HTTP 200 (success)."

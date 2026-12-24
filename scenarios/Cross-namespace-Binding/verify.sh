@@ -1,6 +1,7 @@
 #!/bin/bash
 # Ace-CKAD: neu geschrieben. Das Original legte die Lösung selbst an und war deshalb immer erfolgreich.
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS_TARGET="app-prod"
 NS_SA="default"
@@ -17,9 +18,7 @@ kubectl -n "$NS_SA" get sa "$SA" >/dev/null 2>&1 || fail "ServiceAccount '$SA' n
 pass "ServiceAccount '$SA' exists in '$NS_SA'"
 
 kubectl -n "$NS_TARGET" get role "$ROLE" >/dev/null 2>&1 || fail "Role '$ROLE' not found in namespace '$NS_TARGET'."
-RULES="$(kubectl -n "$NS_TARGET" get role "$ROLE" -o json 2>/dev/null | jq -c '[.rules[]? | {g:.apiGroups,r:.resources,v:.verbs}]' || true)"
-[ "$RULES" = '[{"g":[""],"r":["pods/log"],"v":["get"]}]' ] \
-  || fail "Role '$ROLE' must grant only verb 'get' on resource 'pods/log' in the core API group (found: ${RULES:-none})."
+WHY="$(ace rbac "$NS_TARGET" "$ROLE" core/pods/log:get only)" || fail "Role '$ROLE' must grant only verb 'get' on resource 'pods/log' ($WHY)."
 pass "Role '$ROLE' grants only get on pods/log"
 
 kubectl -n "$NS_TARGET" get rolebinding "$RB" >/dev/null 2>&1 || fail "RoleBinding '$RB' not found in namespace '$NS_TARGET'."

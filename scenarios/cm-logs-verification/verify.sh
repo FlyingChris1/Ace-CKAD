@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="olly"
 CM="message-config"
@@ -23,11 +24,10 @@ VAL=$(kubectl -n "$NS" get cm "$CM" -o jsonpath='{.data.message}')
 # 2) Pod exists, image correct, env wired via configMapKeyRef
 kubectl -n "$NS" get pod "$POD" >/dev/null 2>&1 || fail "Pod '$POD' not found in '$NS'."
 PIMG=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.spec.containers[0].image}')
-[[ "$PIMG" == "$IMG" ]] || fail "Pod image must be '$IMG' (found '$PIMG')."
+ace image "$PIMG" "$IMG" || fail "Pod image must be '$IMG' (found '$PIMG')."
 
-JSON=$(kubectl -n "$NS" get pod "$POD" -o json)
-HAS_ENV=$(echo "$JSON" | jq -r '.spec.containers[0].env[]? | select(.name=="MESSAGE") | select(.valueFrom.configMapKeyRef.name=="message-config" and .valueFrom.configMapKeyRef.key=="message") | "yes"' | head -n1)
-[[ "$HAS_ENV" == "yes" ]] || fail "Env var MESSAGE must come from configMapKeyRef message-config/message."
+SRC="$(env_source "$NS" "pod/$POD" MESSAGE)"
+[[ "$SRC" == "configmap/$CM:message" ]] || fail "Env var MESSAGE must come from ConfigMap '$CM' key 'message' (found: ${SRC:-not set})."
 
 # 3) Pod Running/Ready
 kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=90s >/dev/null 2>&1 || {

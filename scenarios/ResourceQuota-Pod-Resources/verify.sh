@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="production-apps"
 QUOTA="app-quota"
@@ -39,11 +40,8 @@ pass "Deployment '$DEP' has correct replica count: $REPLICAS"
 # 4) nginx image — accepts any nginx tag/registry path, but nginx:alpine is what
 #    the task asks for specifically (smaller image, faster scheduling in CI).
 IMG=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].image}')
-if [[ "$IMG" == "nginx" || "$IMG" == nginx:* || "$IMG" == */nginx || "$IMG" == */nginx:* ]]; then
-    pass "Deployment uses nginx image: $IMG"
-else
-    fail "Deployment must use an nginx image, e.g. nginx:alpine (found '$IMG')."
-fi
+ace image "$IMG" nginx:alpine || fail "Deployment must use image 'nginx:alpine' (found '$IMG')."
+pass "Deployment uses image $IMG"
 
 # 5) Pod resource requests and limits
 CPU_REQ=$(kubectl -n "$NS" get deploy "$DEP" -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}')

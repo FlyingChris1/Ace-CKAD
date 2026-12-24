@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS_SRC="prime"
 NS_DST="mars"
@@ -47,8 +48,6 @@ pass "Migrated pod '$POD_NAME' in '$NS_DST' has correct labels (app=web-app, id=
 
 # 5) Optional: image sanity check to match setup (does not fail scenario if different)
 IMG="$(kubectl -n "$NS_DST" get pod "$POD_NAME" -o jsonpath='{.spec.containers[?(@.name=="mars-container")].image}')"
-if [ "$IMG" != "nginx:1.25-alpine" ]; then
-  echo "ℹ️ Note: Container 'mars-container' image is '$IMG' (setup used 'nginx:1.25-alpine')."
-fi
+ace image "$IMG" nginx:1.25-alpine || fail "The migrated container must keep its image 'nginx:1.25-alpine' (found '$IMG')."
 
 echo "✅ Verification successful! 'web-app-04' was migrated to 'mars' with correct name and labels; other pods remain in 'prime'."

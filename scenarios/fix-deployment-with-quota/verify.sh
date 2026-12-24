@@ -1,38 +1,25 @@
 #!/bin/bash
 set -euo pipefail
-
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 NS="payments-prod"
 DEPLOY="checkout-api"
 
+pass(){ echo "✅ $1"; }
 fail(){ echo "❌ $1"; exit 1; }
-pass(){ echo "✅ $1"; exit 0; }
 
-# Check namespace exists
-kubectl get ns $NS >/dev/null 2>&1 || fail "Namespace $NS does not exist."
+kubectl get ns "$NS" >/dev/null 2>&1 || fail "Namespace $NS does not exist."
+HARD="$(kubectl -n "$NS" get quota rq-payments-prod -o json 2>/dev/null | jq -r '.spec.hard | "\(."requests.cpu") \(."requests.memory") \(."limits.cpu") \(."limits.memory")"' || true)"
+[ "$HARD" = "600m 1536Mi 1 3Gi" ] || fail "ResourceQuota rq-payments-prod must stay unchanged (found: ${HARD:-none})."
+kubectl -n "$NS" get deploy "$DEPLOY" >/dev/null 2>&1 || fail "Deployment $DEPLOY not found in $NS."
+[ "$(kubectl -n "$NS" get deploy "$DEPLOY" -o jsonpath='{.spec.replicas}')" = "3" ] || fail "Deployment $DEPLOY must keep its 3 replicas."
 
-# Check ResourceQuota exists
-kubectl -n $NS get quota rq-payments-prod >/dev/null 2>&1 || fail "ResourceQuota rq-payments-prod not found in $NS."
+kubectl -n "$NS" rollout status "deploy/$DEPLOY" --timeout=45s >/dev/null 2>&1 \
+  || fail "Not all 3 $DEPLOY Pods are running: $(kubectl -n "$NS" get events --field-selector reason=FailedCreate -o jsonpath='{.items[-1:].message}' 2>/dev/null)"
+pass "All 3 $DEPLOY Pods are running under the ResourceQuota."
 
-# Check deployment exists
-kubectl -n $NS get deploy $DEPLOY >/dev/null 2>&1 || fail "Deployment $DEPLOY not found in $NS."
-
-# Ensure deployment's pod template defines resources.requests.cpu and resources.requests.memory
-REQ_CPU=$(kubectl -n $NS get deploy $DEPLOY -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}' 2>/dev/null || true)
-REQ_MEM=$(kubectl -n $NS get deploy $DEPLOY -o jsonpath='{.spec.template.spec.containers[0].resources.requests.memory}' 2>/dev/null || true)
-LIM_CPU=$(kubectl -n $NS get deploy $DEPLOY -o jsonpath='{.spec.template.spec.containers[0].resources.limits.cpu}' 2>/dev/null || true)
-LIM_MEM=$(kubectl -n $NS get deploy $DEPLOY -o jsonpath='{.spec.template.spec.containers[0].resources.limits.memory}' 2>/dev/null || true)
-
-[[ -n "$REQ_CPU" ]] || fail "Deployment pod template missing resources.requests.cpu."
-[[ -n "$REQ_MEM" ]] || fail "Deployment pod template missing resources.requests.memory."
-[[ -n "$LIM_CPU" ]] || fail "Deployment pod template missing resources.limits.cpu."
-[[ -n "$LIM_MEM" ]] || fail "Deployment pod template missing resources.limits.memory."
-
-# Check that at least one pod is running
-POD_PHASE=$(kubectl -n $NS get pods -l app=checkout-api -o jsonpath='{.items[0].status.phase}' 2>/dev/null || true)
-[[ "$POD_PHASE" == "Running" ]] || fail "No checkout-api pods are in Running state yet. Pods may still be creating or failing."
-
-# Optional: verify that the number of replicas desired has at least created 1 running pod
-RUNNING_COUNT=$(kubectl -n $NS get pods -l app=checkout-api --field-selector=status.phase=Running --no-headers 2>/dev/null | wc -l || true)
-[[ "$RUNNING_COUNT" -ge 1 ]] || fail "Expected at least 1 running pod; found $RUNNING_COUNT."
-
-pass "Deployment updated with resources and pods are running under ResourceQuota."
+# Was die Pods wirklich verbrauchen dürfen. Die Quota selbst erzwingt die Obergrenzen.
+USED="$(kubectl -n "$NS" get quota rq-payments-prod -o jsonpath='{.status.used.requests\.cpu} {.status.used.requests\.memory}')"
+case "$USED" in
+  "600m "*|*" 1536Mi") fail "The combined requests must stay below 600m CPU and 1536Mi memory (used: $USED)." ;;
+esac
+pass "Combined requests stay below the quota ($USED)."

@@ -20,11 +20,6 @@ pass "Project directory exists."
 pass "Required source files exist."
 
 # Check if Docker image was built
-if docker image ls --format "{{.Repository}}:{{.Tag}}" | grep -q "^myapp:2.1$"; then
-    pass "Docker image 'myapp:2.1' exists."
-else
-    fail "Docker image 'myapp:2.1' not found. Run: docker build -t myapp:2.1 ."
-fi
 
 # Check if exports directory exists
 [ -d "$EXPORTS_DIR" ] || fail "Exports directory '$EXPORTS_DIR' not found."
@@ -45,6 +40,14 @@ else
 fi
 
 # Check file size (Node.js alpine image should be reasonable size)
+# Das Archiv selbst muss das Image mit dem verlangten Tag enthalten.
+if tar -xOf "$TAR_FILE" manifest.json 2>/dev/null | jq -e '[.[].RepoTags[]?] | index("myapp:2.1")' >/dev/null; then
+    pass "Export file contains image 'myapp:2.1'."
+else
+    fail "Export file does not contain an image tagged 'myapp:2.1'."
+fi
+docker image inspect "$IMAGE_TAG" >/dev/null 2>&1 || docker load -i "$TAR_FILE" >/dev/null 2>&1 || true
+
 FILE_SIZE=$(stat -c%s "$TAR_FILE" 2>/dev/null || stat -f%z "$TAR_FILE" 2>/dev/null)
 if [ "$FILE_SIZE" -gt 10000000 ]; then  # Ace-CKAD: 10 MB, aktuelles Docker exportiert komprimiert
     pass "Export file has reasonable size ($(numfmt --to=iec $FILE_SIZE))."
@@ -55,6 +58,8 @@ fi
 # Test original image functionality
 echo "Testing original image..."
 CONTAINER_NAME="verify-original-$(date +%s)"
+CONTAINER_NAME_2="verify-loaded-$(date +%s)"
+trap 'docker rm -f "$CONTAINER_NAME" "$CONTAINER_NAME_2" >/dev/null 2>&1 || true' EXIT   # auch wenn der Check scheitert
 PORT="3010"
 
 if docker run -d --name "$CONTAINER_NAME" -p "$PORT:3000" "$IMAGE_TAG" >/dev/null 2>&1; then
@@ -107,7 +112,6 @@ fi
 
 # Test functionality of loaded image
 echo "Testing loaded image functionality..."
-CONTAINER_NAME_2="verify-loaded-$(date +%s)"
 PORT_2="3011"
 
 if docker run -d --name "$CONTAINER_NAME_2" -p "$PORT_2:3000" "$IMAGE_TAG" >/dev/null 2>&1; then

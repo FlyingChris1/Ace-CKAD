@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+. /usr/local/lib/ace/scenarios/_lib/lib.sh
 
 NS="security"
 SECRET_NAME="tls-secret"
@@ -29,15 +30,14 @@ HAS_KEY=$(kubectl -n "$NS" get secret "$SECRET_NAME" -o json | jq -r '.data["tls
 # 3) Pod exists, correct image, and ready
 kubectl -n "$NS" get pod "$POD" >/dev/null 2>&1 || fail "Pod '$POD' not found in '$NS'."
 PIMG=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.spec.containers[0].image}')
-[[ "$PIMG" == "$IMG" ]] || fail "Pod image must be '$IMG' (found '$PIMG')."
+ace image "$PIMG" "$IMG" || fail "Pod image must be '$IMG' (found '$PIMG')."
 kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=120s >/dev/null 2>&1 || fail "Pod '$POD' did not become Ready."
 
 # 4) Volume mount points to the Secret at /etc/tls
-JSON=$(kubectl -n "$NS" get pod "$POD" -o json)
-MOUNT_NAME=$(echo "$JSON" | jq -r '.spec.containers[0].volumeMounts[]? | select(.mountPath=="/etc/tls") | .name' | head -n1)
-[[ -n "$MOUNT_NAME" ]] || fail "No volumeMount at /etc/tls found."
-SRC_SECRET=$(echo "$JSON" | jq -r --arg n "$MOUNT_NAME" '.spec.volumes[]? | select(.name==$n) | .secret.secretName // empty')
-[[ "$SRC_SECRET" == "$SECRET_NAME" ]] || fail "Mounted volume '$MOUNT_NAME' must reference Secret '$SECRET_NAME'."
+for KEY in tls.crt tls.key; do
+  SRC="$(ace file "$NS" "pod/$POD" "$MOUNT/$KEY" || true)"
+  [[ "$SRC" == "secret/$SECRET_NAME:$KEY" ]] || fail "$MOUNT/$KEY must be mounted from Secret '$SECRET_NAME' (found: ${SRC:-no matching volume})."
+done
 
 # 5) Files exist in container
 kubectl -n "$NS" exec "$POD" -- sh -c 'test -f /etc/tls/tls.crt' || fail "File /etc/tls/tls.crt not found in container."
